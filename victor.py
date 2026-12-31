@@ -108,7 +108,7 @@ TIMING_BOOK_10N_MIN = float(os.getenv("TIMING_BOOK_10N_MIN", "0.12"))
 TIMING_BYPASS_SWEEP_MULT = float(os.getenv("TIMING_BYPASS_SWEEP_MULT", "1.6"))
 TIMING_BYPASS_OB_MIN = float(os.getenv("TIMING_BYPASS_OB_MIN", "0.35"))
 
-# Bypass escalonado para aceitar stops largos (REPIQUE < PADRAO < PREMIO)
+# Bypass escalonado para perfis (REPIQUE < PADRAO < PREMIO)
 BYPASS_REPIQUE_SWEEP_MULT = float(os.getenv("BYPASS_REPIQUE_SWEEP_MULT", "1.35"))
 BYPASS_REPIQUE_OB_MIN = float(os.getenv("BYPASS_REPIQUE_OB_MIN", "0.25"))
 BYPASS_PADRAO_SWEEP_MULT = float(os.getenv("BYPASS_PADRAO_SWEEP_MULT", "2.0"))
@@ -116,35 +116,32 @@ BYPASS_PADRAO_OB_MIN = float(os.getenv("BYPASS_PADRAO_OB_MIN", "0.42"))
 BYPASS_PREMIO_SWEEP_MULT = float(os.getenv("BYPASS_PREMIO_SWEEP_MULT", "2.9"))
 BYPASS_PREMIO_OB_MIN = float(os.getenv("BYPASS_PREMIO_OB_MIN", "0.55"))
 
-# Stop Loss estruturado por ATR 1m (validado por ATR 5m, suporte, risco USD, taxas e slippage)
+# Stop Loss por ATR estritamente entre -0.8% e -3.0%, subdividido por perfil
+SL_MIN_PCT = float(os.getenv("SL_MIN_PCT", "0.008"))          # -0.8% (piso absoluto)
+SL_MAX_PCT = float(os.getenv("SL_MAX_PCT", "0.030"))          # -3.0% (teto absoluto)
 SL_FOLGA_6H_DECIMAL = float(os.getenv("SL_FOLGA_6H_DECIMAL", "0.20"))
-SL_MIN_6H_PCT = float(os.getenv("SL_MIN_6H_PCT", "0.0035"))        # 0,35%
-SL_MAX_6H_PCT = float(os.getenv("SL_MAX_6H_PCT", "0.0120"))        # 1,20%
-SL_ATR_MULT = float(os.getenv("SL_ATR_MULT", "2.0"))               # SL = ATR_1m * 2.0
-SL_ATR_TETO_PCT = float(os.getenv("SL_ATR_TETO_PCT", "0.0120"))    # 1,20%
-SL_TETO_REPIQUE_LARGO_PCT = float(os.getenv("SL_TETO_REPIQUE_LARGO_PCT", "0.0120"))
-SL_TETO_PADRAO_LARGO_PCT = float(os.getenv("SL_TETO_PADRAO_LARGO_PCT", "0.0120"))
-SL_TETO_PREMIO_LARGO_PCT = float(os.getenv("SL_TETO_PREMIO_LARGO_PCT", "0.0120"))
-SL_ATR_5M_MAX_PCT = float(os.getenv("SL_ATR_5M_MAX_PCT", "0.0180"))  # bloqueia se ATR 5m > 1,80%
-SL_SUPORTE_FOLGA_PCT = float(os.getenv("SL_SUPORTE_FOLGA_PCT", "0.0010"))
-SL_RISCO_MAX_USD_POR_TRADE = float(os.getenv("SL_RISCO_MAX_USD_POR_TRADE", "3.00"))
-SLIPPAGE_ESTIMADO_PCT = float(os.getenv("SLIPPAGE_ESTIMADO_PCT", "0.0015"))
-SL_EXPELIR_3H_MAX_PCT = float(os.getenv("SL_EXPELIR_3H_MAX_PCT", "0.080"))
+SL_ATR_MULT = float(os.getenv("SL_ATR_MULT", "1.6"))
+
+# Subdivisão de SL por grupo/perfil (todos dentro de 0.008 .. 0.030)
+SL_REPIQUE_PISO_PCT = float(os.getenv("SL_REPIQUE_PISO_PCT", "0.008"))   # -0.8%
+SL_REPIQUE_TETO_PCT = float(os.getenv("SL_REPIQUE_TETO_PCT", "0.018"))   # -1.8%
+SL_PADRAO_PISO_PCT = float(os.getenv("SL_PADRAO_PISO_PCT", "0.012"))     # -1.2%
+SL_PADRAO_TETO_PCT = float(os.getenv("SL_PADRAO_TETO_PCT", "0.024"))     # -2.4%
+SL_PREMIO_PISO_PCT = float(os.getenv("SL_PREMIO_PISO_PCT", "0.016"))     # -1.6%
+SL_PREMIO_TETO_PCT = float(os.getenv("SL_PREMIO_TETO_PCT", "0.030"))     # -3.0%
+SL_PREMIO_MARGEM_EXTRA_PCT = float(os.getenv("SL_PREMIO_MARGEM_EXTRA_PCT", "0.003"))
+
+SL_EXPELIR_3H_MAX_PCT = float(os.getenv("SL_EXPELIR_3H_MAX_PCT", "0.065"))
 SL_EXPELIR_RATIO_3H = float(os.getenv("SL_EXPELIR_RATIO_3H", "2.2"))
 TP_TEMPO_MIN_SEG = float(os.getenv("TP_TEMPO_MIN_SEG", "600.0"))
 TP_TEMPO_REAVALIACAO_SEG = float(os.getenv("TP_TEMPO_REAVALIACAO_SEG", "300.0"))
 
-# Saída parcial em stops largos (gatilho_queda_pct, fracao_do_restante)
-PARCIAL_STOP_LARGO_GATILHO_SL_PCT = float(os.getenv("PARCIAL_STOP_LARGO_GATILHO_SL_PCT", "0.042"))
+# Saída parcial em stops mais largos (ajustada para caber no teto de -3.0%)
+PARCIAL_STOP_LARGO_GATILHO_SL_PCT = float(os.getenv("PARCIAL_STOP_LARGO_GATILHO_SL_PCT", "0.022"))
 PARCIAL_GATILHOS_QUEDA = (
-    (0.020, 0.35),
-    (0.035, 0.35),
+    (0.012, 0.35),  # Em -1.2% com confirmação de fluxo, vende 35% do restante
+    (0.021, 0.35),  # Em -2.1% com confirmação de fluxo, vende 35% do restante
 )
-
-# Perfis de entrada mantidos (PREMIO, REPIQUE, PADRAO)
-PREMIO_SL_PISO_PCT = float(os.getenv("PREMIO_SL_PISO_PCT", "0.0035"))
-PREMIO_SL_MARGEM_EXTRA_PCT = float(os.getenv("PREMIO_SL_MARGEM_EXTRA_PCT", "0.0005"))
-REPIQUE_SL_TETO_PCT = float(os.getenv("REPIQUE_SL_TETO_PCT", "0.0120"))
 
 FLUXO_QUEDA_IMB_MAX = float(os.getenv("FLUXO_QUEDA_IMB_MAX", "-0.12"))
 FLUXO_QUEDA_OB_MAX = float(os.getenv("FLUXO_QUEDA_OB_MAX", "-0.10"))
@@ -235,7 +232,7 @@ stats = {
     "reconexoes_watchdog": 0,
     "alerta_watchdog": "OK",
     "erros_db": 0,
-    "status": "Simulador WS 12x$250 | SL Estruturado 1m/5m (0.35%-1.20%) Travado",
+    "status": "Simulador WS 12x$250 | SL -0.8%..-3.0% (Repique/Padrão/Prêmio)",
     "ultima_tier": "FIXO $250",
     "latencia": 0.0,
     "ram_pct": None,
@@ -253,13 +250,11 @@ _ultimo_minuto_registrado = {}
 _ultimo_preco_periodo = {}
 _ultimo_bloco_5m_dna = {}
 _bloco_5m_estado = {}
-_ohlcv_1m_binance_cache = {}
 _ohlcv_1h_3h_cache = {}
 _ohlcv_6h_cache = {}
 _ohlcv_5m_binance_cache = {}
 _imbalance_hist = {}
 _rsi_hist = {}
-_seed_1m_em_andamento = set()
 _seed_em_andamento = set()
 _seed_6h_em_andamento = set()
 _seed_5m_em_andamento = set()
@@ -466,7 +461,7 @@ def obter_db():
 
 
 def _podar_cache_ohlcv():
-    for cache in (_ohlcv_1m_binance_cache, _ohlcv_1h_3h_cache, _ohlcv_6h_cache, _ohlcv_5m_binance_cache):
+    for cache in (_ohlcv_1h_3h_cache, _ohlcv_6h_cache, _ohlcv_5m_binance_cache):
         if len(cache) > MAX_CACHE_OHLCV:
             ordenados = sorted(cache.items(), key=lambda kv: float((kv[1] or {}).get("ts", 0.0)))
             for sym, _ in ordenados[: max(0, len(cache) - MAX_CACHE_OHLCV)]:
@@ -525,7 +520,6 @@ def limpar_todos_registros_3d():
         _ultimo_preco_periodo,
         _ultimo_bloco_5m_dna,
         _bloco_5m_estado,
-        _ohlcv_1m_binance_cache,
         _ohlcv_1h_3h_cache,
         _ohlcv_6h_cache,
         _ohlcv_5m_binance_cache,
@@ -560,12 +554,15 @@ def salvar_estado(forcar=False):
             "valor_trade_fixo_usd": VALOR_TRADE_FIXO_USD,
             "modo_tiers": "DESATIVADO_IGUAIS",
             "modo_recuperacao": "DESATIVADO",
-            "sl_modo": "ESTRUTURADO_1M_5M_TRAVADO",
+            "sl_modo": "FAIXA_08_30_PERFIS",
             "sl_atr_mult": SL_ATR_MULT,
-            "sl_min_pct": SL_MIN_6H_PCT,
-            "sl_max_pct": SL_MAX_6H_PCT,
-            "sl_atr_5m_max_pct": SL_ATR_5M_MAX_PCT,
-            "sl_risco_max_usd_por_trade": SL_RISCO_MAX_USD_POR_TRADE,
+            "sl_min_pct": SL_MIN_PCT,
+            "sl_max_pct": SL_MAX_PCT,
+            "sl_perfis_pct": {
+                "REPIQUE": [SL_REPIQUE_PISO_PCT, SL_REPIQUE_TETO_PCT],
+                "PADRAO": [SL_PADRAO_PISO_PCT, SL_PADRAO_TETO_PCT],
+                "PREMIO": [SL_PREMIO_PISO_PCT, SL_PREMIO_TETO_PCT],
+            },
             "sl_expelir_3h_max_pct": SL_EXPELIR_3H_MAX_PCT,
             "tp_tempo_min_seg": TP_TEMPO_MIN_SEG,
             "tp_tempo_reavaliacao_seg": TP_TEMPO_REAVALIACAO_SEG,
@@ -581,26 +578,6 @@ def salvar_estado(forcar=False):
         _escrever_json_atomico(ARQUIVO_ESTADO, payload)
     except Exception:
         pass
-
-
-def _calcular_atr_candles_fechados(ohlcv, periodo=14):
-    if not ohlcv or len(ohlcv) < (periodo + 2):
-        return 0.0, 0.0
-    fechados = ohlcv[:-1][-(periodo + 1) :]
-    highs = np.asarray([float(c[2] or 0.0) for c in fechados], dtype=float)
-    lows = np.asarray([float(c[3] or 0.0) for c in fechados], dtype=float)
-    closes = np.asarray([float(c[4] or 0.0) for c in fechados], dtype=float)
-    validos = (highs > 0.0) & (lows > 0.0) & (closes > 0.0)
-    if np.sum(validos) < (periodo + 1):
-        return 0.0, 0.0
-    highs, lows, closes = highs[validos], lows[validos], closes[validos]
-    tr = np.maximum(
-        highs[1:] - lows[1:],
-        np.maximum(np.abs(highs[1:] - closes[:-1]), np.abs(lows[1:] - closes[:-1])),
-    )
-    atr_pct = float(np.mean(tr[-periodo:]) / max(float(closes[-1]), 1e-9))
-    min_recente = float(np.min(lows[-min(len(lows), 6) :]))
-    return max(0.0, atr_pct), min_recente
 
 
 async def semear_vwap_binance(exchange, symbol):
@@ -634,33 +611,6 @@ async def semear_vwap_binance(exchange, symbol):
         pass
     finally:
         _vwap_seed_em_andamento.discard(symbol)
-
-
-async def buscar_1m_binance_autorizada(exchange, symbol):
-    agora = time.monotonic()
-    cached = _ohlcv_1m_binance_cache.get(symbol)
-    if cached and (agora - float(cached.get("ts", 0.0))) < 60.0:
-        return cached
-    if symbol in _seed_1m_em_andamento:
-        return cached
-    _seed_1m_em_andamento.add(symbol)
-    try:
-        ohlcv = await asyncio.wait_for(exchange.fetch_ohlcv(symbol, timeframe="1m", limit=22), timeout=8.0)
-        atr_1m_pct, min_1m = _calcular_atr_candles_fechados(ohlcv, periodo=14)
-        if atr_1m_pct <= 0.0:
-            return cached
-        info = {
-            "ts": agora,
-            "atr_1m_pct": atr_1m_pct,
-            "min_1m": min_1m,
-        }
-        _ohlcv_1m_binance_cache[symbol] = info
-        _podar_cache_ohlcv()
-        return info
-    except Exception:
-        return cached
-    finally:
-        _seed_1m_em_andamento.discard(symbol)
 
 
 async def buscar_historico_1h_3h_binance(exchange, symbol):
@@ -751,30 +701,22 @@ async def buscar_5m_binance_autorizada(exchange, symbol):
         return cached
     _seed_5m_em_andamento.add(symbol)
     try:
-        ohlcv = await asyncio.wait_for(exchange.fetch_ohlcv(symbol, timeframe="5m", limit=22), timeout=8.0)
+        ohlcv = await asyncio.wait_for(exchange.fetch_ohlcv(symbol, timeframe="5m", limit=12), timeout=8.0)
         if not ohlcv or len(ohlcv) < 2:
             return cached
         ultimo = ohlcv[-1]
         abertura_5m, _, _, fechamento_5m = [float(ultimo[i] or 0.0) for i in (1, 2, 3, 4)]
         if abertura_5m <= 0.0 or fechamento_5m <= 0.0:
             return cached
-        atr_5m_pct, min_5m = _calcular_atr_candles_fechados(ohlcv, periodo=14)
-        if atr_5m_pct <= 0.0:
-            highs = np.asarray([float(c[2] or 0.0) for c in ohlcv], dtype=float)
-            lows = np.asarray([float(c[3] or 0.0) for c in ohlcv], dtype=float)
-            closes = np.asarray([float(c[4] or 0.0) for c in ohlcv], dtype=float)
-            tr = np.maximum(
-                highs[1:] - lows[1:],
-                np.maximum(np.abs(highs[1:] - closes[:-1]), np.abs(lows[1:] - closes[:-1])),
-            )
-            atr_5m_pct = float(np.mean(tr[-10:]) / max(fechamento_5m, 1e-9)) if len(tr) >= 1 else 0.0
-            min_5m = float(np.min(lows[lows > 0.0])) if np.any(lows > 0.0) else 0.0
-        info = {
-            "ts": agora,
-            "var_5m_pct": float((fechamento_5m - abertura_5m) / abertura_5m),
-            "atr_5m_pct": atr_5m_pct,
-            "min_5m": min_5m,
-        }
+        highs = np.asarray([float(c[2] or 0.0) for c in ohlcv], dtype=float)
+        lows = np.asarray([float(c[3] or 0.0) for c in ohlcv], dtype=float)
+        closes = np.asarray([float(c[4] or 0.0) for c in ohlcv], dtype=float)
+        tr = np.maximum(
+            highs[1:] - lows[1:],
+            np.maximum(np.abs(highs[1:] - closes[:-1]), np.abs(lows[1:] - closes[:-1])),
+        )
+        atr_5m_pct = float(np.mean(tr[-10:]) / max(fechamento_5m, 1e-9)) if len(tr) >= 1 else 0.0
+        info = {"ts": agora, "var_5m_pct": float((fechamento_5m - abertura_5m) / abertura_5m), "atr_5m_pct": atr_5m_pct}
         _ohlcv_5m_binance_cache[symbol] = info
         _podar_cache_ohlcv()
         return info
@@ -947,105 +889,68 @@ def classificar_perfil_entrada(symbol, md, ind, motivo_timing, preco_atual, vwap
     return "REPIQUE"
 
 
-def calcular_sl_atr_e_filtro_3h(
-    symbol,
-    preco_compra,
-    ind,
-    md=None,
-    valor_trade_usd=VALOR_TRADE_FIXO_USD,
-    perfil="PADRAO",
-    bypass_ok=False,
-):
+def calcular_sl_atr_e_filtro_3h(symbol, preco_compra, ind, perfil="PADRAO", bypass_ok=False):
     """
-    Calcula o Stop Loss estruturado para scalp usando ATR 1m (candles fechados),
-    validado por ATR 5m (bloqueia se exceder SL_ATR_5M_MAX_PCT), volatilidade
-    relativa ao preço, suporte recente, limite financeiro em USD, taxas e slippage.
+    Calcula o Stop Loss (%) dentro da faixa global [-0.8%, -3.0%],
+    subdividido por grupo/perfil:
+      - REPIQUE: -0.8% a -1.8%
+      - PADRAO:  -1.2% a -2.4%
+      - PREMIO:  -1.6% a -3.0%
     """
     entry = max(float(preco_compra or 0.0), 1e-9)
-    md_d = md or {}
-
-    seed_1m = _ohlcv_1m_binance_cache.get(symbol) or {}
-    seed_5m = _ohlcv_5m_binance_cache.get(symbol) or {}
     seed_3h = _ohlcv_1h_3h_cache.get(symbol) or {}
-    seed_6h = _ohlcv_6h_cache.get(symbol) or {}
+    seed_5m = _ohlcv_5m_binance_cache.get(symbol) or {}
 
-    var_1h_pct, vol_3h_est, atr_ws_pct = estimar_volatilidade_1h_3h_e_atr(symbol, entry, ind)
-    atr_1m_pct = float(seed_1m.get("atr_1m_pct", 0.0) or atr_ws_pct)
+    _, vol_3h_est, atr_pct = estimar_volatilidade_1h_3h_e_atr(symbol, entry, ind)
     atr_5m_pct = float(seed_5m.get("atr_5m_pct", 0.0) or 0.0)
+    atr_base_pct = max(atr_pct, atr_5m_pct)
 
-    # 1) Preço efetivo de entrada (taxa de compra + maior entre spread atual e slippage)
-    spread_pct = max(0.0, float(md_d.get("spread_pct", 0.0) or 0.0))
-    fricc_entrada_pct = TAXA_BINANCE_COMPRA + max(spread_pct, SLIPPAGE_ESTIMADO_PCT)
-    preco_efetivo_entrada = entry * (1.0 + fricc_entrada_pct)
-
-    # 2) Base por ATR 1m com limites 0,35% a 1,20%
-    if atr_1m_pct > 0.0:
-        sl_base_pct = atr_1m_pct * SL_ATR_MULT
+    if atr_base_pct > 0.0:
+        sl_base_pct = atr_base_pct * SL_ATR_MULT
     else:
+        seed_6h = _ohlcv_6h_cache.get(symbol) or {}
         min_6h = float(seed_6h.get("min_6h", 0.0) or 0.0)
-        if 0.0 < min_6h < entry:
+        if min_6h > 0.0 and min_6h < entry:
             sl_base_pct = ((entry - min_6h) / entry) * (1.0 + SL_FOLGA_6H_DECIMAL)
         else:
-            sl_base_pct = SL_MIN_6H_PCT
+            sl_base_pct = SL_MIN_PCT
 
-    teto_perfil = {
-        "PREMIO": SL_TETO_PREMIO_LARGO_PCT,
-        "PADRAO": SL_TETO_PADRAO_LARGO_PCT,
-        "REPIQUE": SL_TETO_REPIQUE_LARGO_PCT,
-    }.get(perfil, SL_ATR_TETO_PCT)
-    teto_sl = min(SL_MAX_6H_PCT, teto_perfil) if bypass_ok else min(SL_ATR_TETO_PCT, SL_MAX_6H_PCT)
-    piso_sl = max(SL_MIN_6H_PCT, PREMIO_SL_PISO_PCT if (perfil == "PREMIO" and bypass_ok) else SL_MIN_6H_PCT)
+    perfil_norm = str(perfil or "PADRAO").upper()
+    if perfil_norm == "PREMIO":
+        piso_grupo = max(SL_MIN_PCT, SL_PREMIO_PISO_PCT)
+        teto_grupo = min(SL_MAX_PCT, SL_PREMIO_TETO_PCT)
+        sl_calc = max(sl_base_pct, piso_grupo)
+        if bypass_ok and sl_calc < teto_grupo:
+            sl_calc = min(teto_grupo, sl_calc + SL_PREMIO_MARGEM_EXTRA_PCT)
+        sl_pct = float(np.clip(sl_calc, piso_grupo, teto_grupo))
+    elif perfil_norm == "REPIQUE":
+        piso_grupo = max(SL_MIN_PCT, SL_REPIQUE_PISO_PCT)
+        teto_grupo = min(SL_MAX_PCT, SL_REPIQUE_TETO_PCT)
+        sl_calc = sl_base_pct * (0.90 if bypass_ok else 0.80)
+        sl_pct = float(np.clip(sl_calc, piso_grupo, teto_grupo))
+    else:
+        piso_grupo = max(SL_MIN_PCT, SL_PADRAO_PISO_PCT)
+        teto_grupo = min(SL_MAX_PCT, SL_PADRAO_TETO_PCT)
+        sl_calc = sl_base_pct * (1.05 if bypass_ok else 1.0)
+        sl_pct = float(np.clip(sl_calc, piso_grupo, teto_grupo))
 
-    sl_pct = float(np.clip(sl_base_pct, piso_sl, teto_sl))
+    # Garantia absoluta: nunca fora de [-0.8%, -3.0%]
+    sl_pct = float(np.clip(sl_pct, SL_MIN_PCT, SL_MAX_PCT))
 
-    # 3) Suporte e mínima recente (evita colar o stop no ruído, respeitando o teto)
-    suporte_usado = 0.0
-    for cand in (seed_1m.get("min_1m"), seed_5m.get("min_5m"), seed_3h.get("min_3h")):
-        val = float(cand or 0.0)
-        if 0.0 < val < preco_efetivo_entrada:
-            suporte_folga = val * (1.0 - SL_SUPORTE_FOLGA_PCT)
-            dist_pct = (preco_efetivo_entrada - suporte_folga) / preco_efetivo_entrada
-            if SL_MIN_6H_PCT <= dist_pct <= teto_sl and dist_pct > sl_pct:
-                sl_pct = float(dist_pct)
-                suporte_usado = val
-
-    # 4) Custo total de saída (taxa de venda + slippage estimado)
-    custo_saida_pct = TAXA_BINANCE_VENDA + max(spread_pct, SLIPPAGE_ESTIMADO_PCT)
-
-    # 5) Limite financeiro por operação (USD)
-    valor_usd = max(float(valor_trade_usd or 0.0), 1e-9)
-    sl_financeiro_pct = SL_RISCO_MAX_USD_POR_TRADE / valor_usd
-    if sl_pct > sl_financeiro_pct:
-        sl_pct = max(custo_saida_pct + 0.001, sl_financeiro_pct)
-
-    # 6) Preço de stop travado sobre o preço efetivo de entrada
-    sl_preco_fixo = preco_efetivo_entrada * (1.0 - sl_pct)
-    risco_usd_est = valor_usd * (sl_pct + custo_saida_pct)
-
-    # 7) Validação de estabilidade via ATR 5m (bloqueia se ruído excessivo) e filtro 3h
     min_3h = float(seed_3h.get("min_3h", 0.0) or 0.0)
-    vol_3h_pct = max(vol_3h_est, (entry - min_3h) / entry) if (0.0 < min_3h < entry) else vol_3h_est
+    if min_3h > 0.0 and min_3h < entry:
+        vol_3h_pct = max(vol_3h_est, (entry - min_3h) / entry)
+    else:
+        vol_3h_pct = vol_3h_est
 
-    bloqueio_atr_5m = atr_5m_pct > SL_ATR_5M_MAX_PCT
-    expelir_3h = (
-        vol_3h_pct >= SL_EXPELIR_3H_MAX_PCT
-        or (vol_3h_pct > (sl_pct * SL_EXPELIR_RATIO_3H) and vol_3h_pct > teto_sl)
-    )
-    expelir_sl = bool(bloqueio_atr_5m or expelir_3h)
-
-    detalhes = {
-        "preco_efetivo_entrada": preco_efetivo_entrada,
-        "sl_preco_fixo": sl_preco_fixo,
-        "atr_1m_pct": atr_1m_pct,
-        "atr_5m_pct": atr_5m_pct,
-        "var_1h_pct": var_1h_pct,
-        "vol_3h_pct": vol_3h_pct,
-        "suporte_usado": suporte_usado,
-        "custo_saida_pct": custo_saida_pct,
-        "risco_usd_est": round(risco_usd_est, 4),
-        "bloqueio_atr_5m": bloqueio_atr_5m,
-    }
-    return sl_pct, float(vol_3h_pct), expelir_sl, detalhes
+    if bypass_ok and perfil_norm in ("PADRAO", "PREMIO"):
+        expelir_sl = vol_3h_pct >= max(SL_EXPELIR_3H_MAX_PCT, teto_grupo * 2.2)
+    else:
+        expelir_sl = (
+            vol_3h_pct >= SL_EXPELIR_3H_MAX_PCT
+            or (vol_3h_pct > (sl_pct * SL_EXPELIR_RATIO_3H) and vol_3h_pct > SL_MAX_PCT)
+        )
+    return sl_pct, float(vol_3h_pct), bool(expelir_sl)
 
 
 def analisar_incerteza_book(symbol, md, bids=None, asks=None):
@@ -1367,7 +1272,7 @@ def reanalisar_e_registrar_trade(symbol, pos, bid_saida, pnl_usd, motivo):
                 float(pnl_usd),
                 float(var_pct),
                 pico_pct,
-                float(pos.get("sl_fixo_pct", pos.get("sl_pct", SL_ATR_TETO_PCT))),
+                float(pos.get("sl_pct", SL_MAX_PCT)),
                 TRAILING_ATIVACAO_FIXA,
                 float(pos.get("recuo_trailing_pct", TRAILING_RECUO_BASE)),
                 motivo,
@@ -2079,22 +1984,18 @@ async def avaliar_e_atualizar_posicao(symbol, bid, pos, agora_mono, agora_ts=Non
     pos["pico_pct"] = pico_pct
     tempo_aberta = max(0.0, agora_mono - float(pos.get("ts_compra_mono", agora_mono)))
 
-    sl_fixo_preco = float(pos.get("sl_fixo_preco", pos.get("sl_inicial", entry * (1.0 - SL_MIN_6H_PCT))))
-    sl_atual = max(float(pos.get("sl", sl_fixo_preco)), sl_fixo_preco)
-
-    # 1) Trailing stop (ativação em 0.40%) — nunca abaixa abaixo do stop fixo
+    # 1) Trailing stop (ativação em 0.40%)
     if pico_pct >= TRAILING_ATIVACAO_FIXA:
         pos["trailing_ativo"] = True
         recuo_atual = _calcular_recuo_trailing_adaptativo(pico_pct)
         pos["recuo_trailing_pct"] = recuo_atual
-        preco_trailing = max(sl_fixo_preco, entry * (1.0 + (pico_pct - recuo_atual)))
-        if preco_trailing > sl_atual:
-            sl_atual = preco_trailing
-            pos["sl_pct_efetivo"] = (preco_trailing - entry) / max(entry, 1e-9)
-    pos["sl"] = sl_atual
+        preco_trailing = entry * (1.0 + (pico_pct - recuo_atual))
+        if preco_trailing > float(pos.get("sl", 0.0)):
+            pos["sl"] = preco_trailing
+            pos["sl_pct_efetivo"] = (preco_trailing - entry) / entry
 
-    # 2) Saída parcial em stops largos com confirmação de fluxo (sem corte por hora)
-    sl_inicial_pct = float(pos.get("sl_fixo_pct", pos.get("sl_base_pct", pos.get("sl_pct", SL_ATR_TETO_PCT))))
+    # 2) Saída parcial em stops mais largos (dentro do teto de -3.0%)
+    sl_inicial_pct = float(pos.get("sl_base_pct", pos.get("sl_pct", SL_MAX_PCT)))
     if (not pos.get("trailing_ativo")) and sl_inicial_pct >= PARCIAL_STOP_LARGO_GATILHO_SL_PCT and var_pct < 0.0:
         parciais_feitas = set(pos.get("parciais_sl_feitas") or [])
         for idx, (gatilho_pct, frac_venda) in enumerate(PARCIAL_GATILHOS_QUEDA):
@@ -2135,7 +2036,7 @@ async def avaliar_e_atualizar_posicao(symbol, bid, pos, agora_mono, agora_ts=Non
                         return True, pnl_usd, f"TP_TEMPO_{min_equiv}M_REVERSAO"
 
     # 4) Stop Loss / Trailing direto
-    if bid <= sl_atual:
+    if bid <= float(pos.get("sl", 0.0)):
         pnl_usd = calcular_pnl_liquido_binance(pos["valor_usd"], entry, bid)
         if pos.get("trailing_ativo"):
             return True, pnl_usd, ("TRAILING" if pnl_usd > 0 else "TRAILING_TAXA")
@@ -2388,8 +2289,6 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                 if bid <= 0:
                     continue
 
-                if symbol not in _ohlcv_1m_binance_cache and symbol not in _seed_1m_em_andamento:
-                    asyncio.create_task(buscar_1m_binance_autorizada(exchange, symbol))
                 if symbol not in _ohlcv_1h_3h_cache and symbol not in _seed_em_andamento:
                     asyncio.create_task(buscar_historico_1h_3h_binance(exchange, symbol))
                 if symbol not in _ohlcv_6h_cache and symbol not in _seed_6h_em_andamento:
@@ -2409,24 +2308,15 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                 perfil_entrada = classificar_perfil_entrada(symbol, md, ind, motivo_timing, bid, vwap_atual)
                 bypass_perfis = avaliar_bypass_perfis(md, ind, symbol=symbol, preco_atual=bid, vwap_atual=vwap_atual)
                 bypass_ok = bool(bypass_perfis.get(perfil_entrada, False))
-                valor_usd = VALOR_TRADE_FIXO_USD
 
-                sl_pct, vol_3h_pct, expelir_sl, sl_detalhes = calcular_sl_atr_e_filtro_3h(
-                    symbol,
-                    bid,
-                    ind,
-                    md=md,
-                    valor_trade_usd=valor_usd,
-                    perfil=perfil_entrada,
-                    bypass_ok=bypass_ok,
+                sl_pct, vol_3h_pct, expelir_sl = calcular_sl_atr_e_filtro_3h(
+                    symbol, bid, ind, perfil=perfil_entrada, bypass_ok=bypass_ok
                 )
                 if expelir_sl:
-                    if sl_detalhes.get("bloqueio_atr_5m"):
-                        bloqueio_ciclo = f"ATR5M_ALTO ({symbol} {sl_detalhes.get('atr_5m_pct', 0.0)*100:.2f}%)"
-                    else:
-                        bloqueio_ciclo = f"FILTRO_3H ({symbol} {vol_3h_pct*100:.2f}%)"
+                    bloqueio_ciclo = f"FILTRO_3H ({symbol} {vol_3h_pct*100:.2f}%)"
                     continue
 
+                valor_usd = VALOR_TRADE_FIXO_USD
                 srsi_diag = str(ind.get("stoch_rsi_diag", "NEUTRO"))
                 alertas_book = ",".join(md.get("book_alertas") or [])
                 if moeda_propicia_encontrada == "Nenhuma no momento":
@@ -2455,7 +2345,6 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                         if (modo_recompra_24h and isinstance(info_recompra, dict))
                         else 0.0
                     )
-                    sl_fixo_preco = float(sl_detalhes.get("sl_preco_fixo", bid * (1.0 - sl_pct)))
                     positions[symbol] = {
                         "tier": "FIXO",
                         "modo_entrada": modo_entrada,
@@ -2467,7 +2356,6 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                         "ultimo_bid_eval": bid,
                         "timing_motivo": motivo_timing,
                         "entry": bid,
-                        "preco_efetivo_entrada": float(sl_detalhes.get("preco_efetivo_entrada", bid)),
                         "ultimo_tick_mono": agora_mono,
                         "origem_preco": "WS_BOOK",
                         "stale_s": 0.0,
@@ -2480,15 +2368,11 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                         "parciais_sl_feitas": [],
                         "multiplicador_2x": MULTIPLICADOR_INVESTIMENTO,
                         "amount": valor_usd / bid,
-                        "sl_inicial": sl_fixo_preco,
-                        "sl_fixo_preco": sl_fixo_preco,
-                        "sl_fixo_pct": sl_pct,
-                        "sl": sl_fixo_preco,
+                        "sl_inicial": bid * (1.0 - sl_pct),
+                        "sl": bid * (1.0 - sl_pct),
                         "sl_base_pct": sl_pct,
                         "sl_pct": sl_pct,
                         "sl_pct_efetivo": -sl_pct,
-                        "sl_detalhes": sl_detalhes,
-                        "sl_travado_em": time.strftime("%Y-%m-%d %H:%M:%S"),
                         "vol_3h_entrada_pct": vol_3h_pct,
                         "pico_pct": 0.0,
                         "trailing_ativo": False,
@@ -2595,10 +2479,12 @@ def montar_relatorio_telegram():
         f"<b>1 Ano:</b> ${comp['previsao_1_ano_usd']:+,.2f}\n"
         f"🗄️ <b>DB 3D:</b> {qtd_per} per. | {qtd_dna} DNA5m | {qtd_tr} trades\n"
         f"♻️ <b>Recompra 24h:</b> {len([s for s in recompra_janelas_24h if consultar_modo_recompra_24h(s, now_ts)[0]])} ativas | <b>Expira:</b> 24h após venda\n"
-        f"📏 <b>Mão:</b> Fixa ${VALOR_TRADE_FIXO_USD:.2f} (sem tiers) | <b>Perfis:</b> PREMIO/REPIQUE/PADRAO\n"
+        f"📏 <b>Mão:</b> Fixa ${VALOR_TRADE_FIXO_USD:.2f} (sem tiers) | <b>Perfis:</b> REPIQUE/PADRAO/PREMIO\n"
         f"⏱️ <b>TP Tempo:</b> 1ª {TP_TEMPO_MIN_SEG/60:.0f}m, depois cada {TP_TEMPO_REAVALIACAO_SEG/60:.0f}m (&gt;={TAXA_BINANCE_TOTAL*100:.2f}%)\n"
         f"🚀 <b>Bypass:</b> VWAP &lt;={VWAP_BYPASS_MAX_PCT*100:.1f}%\n"
-        f"🛡️ <b>SL 1m/5m:</b> -{SL_MIN_6H_PCT*100:.2f}% a -{SL_MAX_6H_PCT*100:.2f}% (ATR5m &lt;={SL_ATR_5M_MAX_PCT*100:.2f}% | travado)\n"
+        f"🛡️ <b>SL Faixa:</b> -{SL_MIN_PCT*100:.1f}% a -{SL_MAX_PCT*100:.1f}% "
+        f"(R:-{SL_REPIQUE_TETO_PCT*100:.1f}%/P:-{SL_PADRAO_TETO_PCT*100:.1f}%/Pr:-{SL_PREMIO_TETO_PCT*100:.1f}%) | "
+        f"<b>Parciais:</b> -1.2% / -2.1% (fluxo)\n"
         f"⚖️ <b>Embalo/Book/sRSI:</b> {_resumo_imbalance_watchers(4)}\n"
         f"✅ <b>Propícia:</b> {stats.get('moeda_propicia', 'Nenhuma no momento')}\n"
         f"🚧 <b>Bloqueio:</b> {stats.get('ultimo_bloqueio_compra', 'Nenhum')}\n"
