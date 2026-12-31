@@ -1,0 +1,4 @@
+numpy
+uvloop
+python-telegram-bot
+ccxt
