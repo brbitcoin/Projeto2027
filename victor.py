@@ -47,6 +47,7 @@ ARQUIVO_DB_3D = os.getenv("ARQUIVO_DB_3D", os.path.join(PASTA_REGISTROS, "inteli
 INSTANCIA_ID = os.getenv("INSTANCIA_ID") or f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:4]}"
 
 JANELA_HISTORICO_3D_SEG = 3 * 86400.0
+JANELA_RECOMPRA_3H_SEG = 3 * 3600.0
 INTERVALO_LIMPEZA_HORA_SEG = 3600.0
 
 JANELA_HISTORICO_RAM = 12
@@ -133,8 +134,8 @@ TP_TEMPO_REAVALIACAO_SEG = float(os.getenv("TP_TEMPO_REAVALIACAO_SEG", "300.0"))
 # Saída parcial em stops largos (gatilho_queda_pct, fracao_do_restante)
 PARCIAL_STOP_LARGO_GATILHO_SL_PCT = float(os.getenv("PARCIAL_STOP_LARGO_GATILHO_SL_PCT", "0.042"))
 PARCIAL_GATILHOS_QUEDA = (
-    (0.020, 0.35),  # Em -2.0% com confirmação de fluxo, vende 35% do restante
-    (0.035, 0.35),  # Em -3.5% com confirmação de fluxo, vende 35% do restante
+    (0.020, 0.35),
+    (0.035, 0.35),
 )
 
 # Perfis de entrada mantidos (PREMIO, REPIQUE, PADRAO)
@@ -193,17 +194,6 @@ SLEEP_SUPERVISOR_SEG = 0.50
 SLEEP_INDICADORES_SEG = 0.65
 SLEEP_PAINEL_SEG = 3.0
 
-# --- SOMENTE RECOMPRA: RECOMPRA_PRESSAO_RAPIDA + LATERALIZAÇÃO CURTA (15-30s) ---
-RECOMPRA_OB_TOP5_MIN = float(os.getenv("RECOMPRA_OB_TOP5_MIN", "0.20"))
-RECOMPRA_OB_10N_MIN = float(os.getenv("RECOMPRA_OB_10N_MIN", "0.12"))
-RECOMPRA_AGRESSAO_MIN = float(os.getenv("RECOMPRA_AGRESSAO_MIN", "0.56"))
-RECOMPRA_SPREAD_MAX_PCT = float(os.getenv("RECOMPRA_SPREAD_MAX_PCT", "0.0030"))
-RECOMPRA_PERSISTENCIA_SEG = float(os.getenv("RECOMPRA_PERSISTENCIA_SEG", "2.5"))
-RECOMPRA_JANELA_BLOQUEIO_SEG = float(os.getenv("RECOMPRA_JANELA_BLOQUEIO_SEG", "1800.0"))
-LAT_CURTA_JANELA_SEG = float(os.getenv("LAT_CURTA_JANELA_SEG", "25.0"))
-LAT_CURTA_AMP_MAX_PCT = float(os.getenv("LAT_CURTA_AMP_MAX_PCT", "0.0035"))
-LAT_CURTA_AVANCO_MIN_PCT = float(os.getenv("LAT_CURTA_AVANCO_MIN_PCT", "0.0012"))
-
 stats = {
     "banca": BANCA_INICIAL,
     "banca_inicio_dia": BANCA_INICIAL,
@@ -250,9 +240,7 @@ stats = {
 }
 market_data, price_history, active_workers, indicators_cache = {}, {}, {}, {}
 cooldowns = {}
-historico_ciclos_symbol = {}
-_historico_ticks_curtos = {}
-_recompra_pressao_estado = {}
+ultimo_ciclo_venda = {}
 ws_tickers_cache = {}
 positions = {}
 _timing_estado = {}
@@ -453,10 +441,6 @@ def _podar_cache_ohlcv():
     for sym in list(_timing_estado.keys()):
         if (agora_mono - float((_timing_estado.get(sym) or {}).get("ts_pronto", 0.0))) > (TIMING_EXPIRA_SEG * 3.0):
             _timing_estado.pop(sym, None)
-    for sym in list(_historico_ticks_curtos.keys()):
-        if sym not in active_workers and sym not in positions:
-            _historico_ticks_curtos.pop(sym, None)
-            _recompra_pressao_estado.pop(sym, None)
 
 
 def limpar_dados_antigos_3d(agora_ts=None, forcar_hora=False):
@@ -467,6 +451,9 @@ def limpar_dados_antigos_3d(agora_ts=None, forcar_hora=False):
         stats["data_dia"] = hoje_str
         stats["banca_inicio_dia"] = float(stats.get("banca", BANCA_INICIAL) or BANCA_INICIAL)
         stats["pico_dia"] = float(stats.get("banca", BANCA_INICIAL) or BANCA_INICIAL)
+    for sym, info in list(ultimo_ciclo_venda.items()):
+        if (now - float((info or {}).get("ts", 0.0))) > JANELA_RECOMPRA_3H_SEG:
+            ultimo_ciclo_venda.pop(sym, None)
     if not forcar_hora and (now - _ultima_limpeza_hora_ts) < INTERVALO_LIMPEZA_HORA_SEG:
         return
     _ultima_limpeza_hora_ts = now
@@ -494,9 +481,7 @@ def limpar_todos_registros_3d():
     conn.commit()
     for d in (
         cooldowns,
-        historico_ciclos_symbol,
-        _historico_ticks_curtos,
-        _recompra_pressao_estado,
+        ultimo_ciclo_venda,
         _timing_estado,
         _ultimo_minuto_registrado,
         _ultimo_preco_periodo,
@@ -536,7 +521,7 @@ def salvar_estado(forcar=False):
             "valor_trade_fixo_usd": VALOR_TRADE_FIXO_USD,
             "modo_tiers": "DESATIVADO_IGUAIS",
             "modo_recuperacao": "DESATIVADO",
-            "recompra_modo": "RECOMPRA_PRESSAO_RAPIDA_LAT_CURTA",
+            "janela_recompra_3h_seg": JANELA_RECOMPRA_3H_SEG,
             "sl_modo": "LARGO_BYPASS_PARCIAL",
             "sl_atr_mult": SL_ATR_MULT,
             "sl_min_pct": SL_MIN_6H_PCT,
@@ -735,116 +720,6 @@ def registrar_rsi_historico(symbol, rsi_val):
     lista.append(float(np.clip(rsi_val, 0.0, 100.0)))
     if len(lista) > 32:
         del lista[:-32]
-
-
-def registrar_tick_curto(symbol, preco, cvd, agora_mono=None):
-    now_m = time.monotonic() if agora_mono is None else float(agora_mono)
-    p = float(preco or 0.0)
-    if p <= 0.0:
-        return
-    lista = _historico_ticks_curtos.setdefault(symbol, [])
-    lista.append((now_m, p, float(cvd or 0.0)))
-    corte = now_m - max(LAT_CURTA_JANELA_SEG, 30.0)
-    while lista and lista[0][0] < corte:
-        lista.pop(0)
-
-
-def detectar_lateralizacao_curta(symbol, preco_atual, cvd_atual, agora_mono=None):
-    now_m = time.monotonic() if agora_mono is None else float(agora_mono)
-    lista = [
-        (ts, p, c)
-        for ts, p, c in (_historico_ticks_curtos.get(symbol) or [])
-        if (now_m - ts) <= LAT_CURTA_JANELA_SEG
-    ]
-    if len(lista) < 4:
-        return False, "SEM_AMOSTRA_CURTA"
-
-    precos = np.asarray([x[1] for x in lista], dtype=float)
-    preco_min = float(np.min(precos))
-    preco_max = float(np.max(precos))
-    preco_ini = float(precos[0])
-    amplitude_pct = (preco_max - preco_min) / max(preco_ini, 1e-9)
-    avanco_pct = (float(preco_atual) - preco_ini) / max(preco_ini, 1e-9)
-
-    cvd_ini = float(lista[0][2])
-    cvd_crescente = float(cvd_atual) > cvd_ini
-
-    if (
-        cvd_atual > 0.0
-        and cvd_crescente
-        and amplitude_pct <= LAT_CURTA_AMP_MAX_PCT
-        and avanco_pct < LAT_CURTA_AVANCO_MIN_PCT
-    ):
-        return True, f"LATERAL_CURTA_CVD_SEM_AVANCO(amp={amplitude_pct*100:.2f}%)"
-    return False, "OK"
-
-
-def avaliar_recompra_pressao_rapida(symbol, bid, md, vwap_atual, agora_mono=None, agora_ts=None):
-    now_m = time.monotonic() if agora_mono is None else float(agora_mono)
-    now_ts = time.time() if agora_ts is None else float(agora_ts)
-
-    hist_sym = historico_ciclos_symbol.get(symbol) or {}
-    if int(hist_sym.get("ciclos", 0)) < 1:
-        return False, "PRIMEIRA_COMPRA"
-
-    cd = cooldowns.get(symbol) or {}
-    if cd.get("motivo") == "EXPULSA_3D" and now_ts < float(cd.get("ate", 0.0)):
-        return False, "BLOQUEADO_EXPULSA_3D"
-
-    ts_venda = float(hist_sym.get("ts_venda", 0.0) or 0.0)
-    if ts_venda > 0.0 and (now_ts - ts_venda) > RECOMPRA_JANELA_BLOQUEIO_SEG:
-        return False, "JANELA_RECOMPRA_EXPIRADA"
-
-    md = md or {}
-    ob_top5 = float(md.get("ob_pressao_top5", md.get("ob_pressao", 0.0)))
-    ob_10n = float(md.get("ob_pressao", ob_top5))
-    buy_v = float(md.get("buy", 0.0))
-    sell_v = float(md.get("sell", 0.0))
-    total_v = buy_v + sell_v
-    agressao = (buy_v / total_v) if total_v > 0.0 else 0.0
-    cvd = buy_v - sell_v
-    spread_pct = float(md.get("spread_pct", 0.0) or 0.0)
-
-    registrar_tick_curto(symbol, bid, cvd, now_m)
-    lateral, motivo_lat = detectar_lateralizacao_curta(symbol, bid, cvd, now_m)
-    if lateral:
-        _recompra_pressao_estado.pop(symbol, None)
-        return False, motivo_lat
-
-    vwap_ok = vwap_atual <= 0.0 or bid >= vwap_atual * 0.999
-    criterios_base = (
-        ob_top5 >= RECOMPRA_OB_TOP5_MIN
-        and ob_10n >= RECOMPRA_OB_10N_MIN
-        and agressao >= RECOMPRA_AGRESSAO_MIN
-        and spread_pct <= RECOMPRA_SPREAD_MAX_PCT
-        and cvd > 0.0
-        and vwap_ok
-    )
-    if not criterios_base:
-        _recompra_pressao_estado.pop(symbol, None)
-        return False, "CRITERIOS_NAO_ATENDIDOS"
-
-    estado = _recompra_pressao_estado.get(symbol)
-    if estado is None:
-        _recompra_pressao_estado[symbol] = {
-            "inicio_mono": now_m,
-            "microtopo": float(bid),
-            "cvd_prev": cvd,
-        }
-        return False, "PERSISTENCIA_INICIADA"
-
-    cvd_crescente = cvd >= float(estado.get("cvd_prev", cvd))
-    microtopo_ant = float(estado.get("microtopo", bid))
-    rompeu_microtopo = bid > microtopo_ant
-    estado["microtopo"] = max(microtopo_ant, float(bid))
-    estado["cvd_prev"] = cvd
-
-    persistencia_ok = (now_m - float(estado["inicio_mono"])) >= RECOMPRA_PERSISTENCIA_SEG
-    if persistencia_ok and cvd_crescente and rompeu_microtopo:
-        _recompra_pressao_estado.pop(symbol, None)
-        return True, "RECOMPRA_PRESSAO_RAPIDA"
-
-    return False, "AGUARDANDO_ROMPIMENTO_PERSISTENTE"
 
 
 def calcular_stoch_rsi_reativo(symbol, rsi_atual):
@@ -1135,6 +1010,46 @@ def analista_timing_entrada(symbol, bid, md, ind, vwap_atual, agora_mono):
     return False, "AGUARDANDO_RETOMADA"
 
 
+def janela_recompra_3h_ativa(symbol, agora_ts=None):
+    info = ultimo_ciclo_venda.get(symbol)
+    if not info:
+        return False, 0.0
+    now = time.time() if agora_ts is None else float(agora_ts)
+    idade = now - float(info.get("ts", 0.0) or 0.0)
+    if idade <= JANELA_RECOMPRA_3H_SEG:
+        return True, max(0.0, JANELA_RECOMPRA_3H_SEG - idade)
+    ultimo_ciclo_venda.pop(symbol, None)
+    return False, 0.0
+
+
+def avaliar_rigor_recompra_3h(symbol, md, ind, preco_atual, vwap_atual):
+    ativo, restante_seg = janela_recompra_3h_ativa(symbol)
+    if not ativo:
+        return True, "FORA_JANELA_3H"
+    md, ind = md or {}, ind or {}
+    buy_v = float(md.get("buy", 0.0))
+    sell_v = float(md.get("sell", 0.0))
+    vol_total = buy_v + sell_v
+    cvd = buy_v - sell_v
+    agressao = (buy_v / vol_total) if vol_total > 0.0 else 0.5
+    imb = float(ind.get("imbalance", md.get("imbalance", 0.0)))
+    ob_top5 = float(md.get("ob_pressao_top5", md.get("ob_pressao", 0.0)))
+    sweep = float(md.get("sweep", 0.0))
+    incerteza = float(md.get("book_incerteza", 0.0) or 0.0)
+
+    if incerteza >= 0.70:
+        return False, f"RIGOR_3H_BOOK_INCERTO ({restante_seg/60:.0f}m)"
+    if cvd <= 0.0 or agressao < max(AGRESSAO_COMPRA_MIN, 0.55):
+        return False, f"RIGOR_3H_FLUXO ({restante_seg/60:.0f}m)"
+    if imb < IMBALANCE_FAIXA_MIN or ob_top5 < TIMING_BOOK_TOP5_MIN:
+        return False, f"RIGOR_3H_PRESSAO ({restante_seg/60:.0f}m)"
+    if sweep < SWEEP_THRESHOLD * 0.9:
+        return False, f"RIGOR_3H_SWEEP ({restante_seg/60:.0f}m)"
+    if vwap_atual > 0.0 and preco_atual < vwap_atual * 0.996:
+        return False, f"RIGOR_3H_VWAP ({restante_seg/60:.0f}m)"
+    return True, f"RECOMPRA_3H_OK ({restante_seg/60:.0f}m)"
+
+
 def atualizar_bloco_5m_em_tempo_real(symbol, preco, agora_ts=None):
     now = time.time() if agora_ts is None else agora_ts
     preco_f = float(preco or 0.0)
@@ -1382,8 +1297,6 @@ def encerrar_watcher(symbol):
         price_history,
         indicators_cache,
         _timing_estado,
-        _historico_ticks_curtos,
-        _recompra_pressao_estado,
         _ultimo_minuto_registrado,
         _ultimo_preco_periodo,
         _ultimo_bloco_5m_dna,
@@ -1796,8 +1709,6 @@ async def _stream_trades(exchange, symbol):
                 fluxo_imb = (md["buy"] - md["sell"]) / (md["buy"] + md["sell"] + 1e-9)
                 book_imb = float(md.get("ob_pressao", md.get("ob_pressao_top5", 0.0)))
                 md["imbalance"] = float(np.clip(0.6 * book_imb + 0.4 * fluxo_imb, -1.0, 1.0))
-                if preco > 0.0:
-                    registrar_tick_curto(symbol, preco, md["buy"] - md["sell"])
         except asyncio.CancelledError:
             break
         except Exception as e:
@@ -1850,7 +1761,6 @@ async def _stream_orderbook(exchange, symbol):
                 fluxo_imb = (md["buy"] - md["sell"]) / (md["buy"] + md["sell"] + 1e-9)
                 md["imbalance"] = float(np.clip(0.6 * md["ob_pressao"] + 0.4 * fluxo_imb, -1.0, 1.0))
                 registrar_imbalance_historico(symbol, md["imbalance"])
-                registrar_tick_curto(symbol, bid, md["buy"] - md["sell"], agora_mono)
             pos = positions.get(symbol)
             if pos is not None:
                 pos["ultimo_tick_mono"] = agora_mono
@@ -2062,7 +1972,6 @@ async def avaliar_e_atualizar_posicao(symbol, bid, pos, agora_mono, agora_ts=Non
     pos["pico_pct"] = pico_pct
     tempo_aberta = max(0.0, agora_mono - float(pos.get("ts_compra_mono", agora_mono)))
 
-    # 1) Trailing stop (ativação em 0.40%)
     if pico_pct >= TRAILING_ATIVACAO_FIXA:
         pos["trailing_ativo"] = True
         recuo_atual = _calcular_recuo_trailing_adaptativo(pico_pct)
@@ -2072,7 +1981,6 @@ async def avaliar_e_atualizar_posicao(symbol, bid, pos, agora_mono, agora_ts=Non
             pos["sl"] = preco_trailing
             pos["sl_pct_efetivo"] = (preco_trailing - entry) / entry
 
-    # 2) Saída parcial em stops largos com confirmação de fluxo (sem corte por hora)
     sl_inicial_pct = float(pos.get("sl_base_pct", pos.get("sl_pct", SL_ATR_TETO_PCT)))
     if (not pos.get("trailing_ativo")) and sl_inicial_pct >= PARCIAL_STOP_LARGO_GATILHO_SL_PCT and var_pct < 0.0:
         parciais_feitas = set(pos.get("parciais_sl_feitas") or [])
@@ -2090,7 +1998,6 @@ async def avaliar_e_atualizar_posicao(symbol, bid, pos, agora_mono, agora_ts=Non
                         return True, 0.0, "PARCIAL_ZEROU"
                 break
 
-    # 3) Janela 10m e reavaliações de 5m: se estiver acima das taxas, vende na reversão
     ultimo_check_tp = float(pos.get("tp_tempo_ultimo_check_mono", 0.0) or 0.0)
     ciclo_tp = int(pos.get("tp_tempo_ultimo_ciclo", 0) or 0)
     pode_checar_tp = (
@@ -2113,7 +2020,6 @@ async def avaliar_e_atualizar_posicao(symbol, bid, pos, agora_mono, agora_ts=Non
                     if pnl_usd > 0.0:
                         return True, pnl_usd, f"TP_TEMPO_{min_equiv}M_REVERSAO"
 
-    # 4) Stop Loss / Trailing direto
     if bid <= float(pos.get("sl", 0.0)):
         pnl_usd = calcular_pnl_liquido_binance(pos["valor_usd"], entry, bid)
         if pos.get("trailing_ativo"):
@@ -2136,14 +2042,11 @@ async def executar_fechamento_posicao(symbol, pos, bid, origem_preco, pnl_usd, m
             stats["banca"] = max(0.0, float(stats.get("banca", BANCA_INICIAL) or 0.0) + pnl_usd)
             stats["lucro_liq"] = float(stats.get("lucro_liq", 0.0) or 0.0) + pnl_usd
             param = reanalisar_e_registrar_trade(symbol, pos, bid, pnl_usd, motivo)
-            tipo_cd = param.get("tipo_cd", "LOCK")
-            registrar_cooldown_venda(symbol, param.get("lockdown_seg", 900.0), tipo_cd)
-            historico_ciclos_symbol[symbol] = {
-                "ciclos": int((historico_ciclos_symbol.get(symbol) or {}).get("ciclos", 0)) + 1,
-                "ts_venda": agora_ts,
-                "ultimo_motivo": motivo,
-                "ultimo_tipo_cd": tipo_cd,
-                "ultimo_pnl": float(pnl_usd),
+            registrar_cooldown_venda(symbol, param.get("lockdown_seg", 900.0), param.get("tipo_cd", "LOCK"))
+            ultimo_ciclo_venda[symbol] = {
+                "ts": float(agora_ts or time.time()),
+                "pnl_usd": float(pnl_usd),
+                "motivo": motivo,
             }
             stats["ultima_venda"] = (
                 f"{symbol} ({motivo}) ${pnl_usd:+.2f} @ {formatar_preco(bid)} [{origem_preco}]"
@@ -2358,6 +2261,12 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                 bloqueio_ciclo = f"SEM_SALDO_LIVRE (${saldo_disponivel_composto():.2f})"
 
             for symbol in list(active_workers.keys()):
+                if moeda_em_cooldown(symbol, agora_ts):
+                    if symbol not in positions:
+                        encerrar_watcher(symbol)
+                    continue
+                if symbol not in indicators_cache or symbol not in market_data or symbol not in price_history:
+                    continue
                 ind, md, hist = indicators_cache.get(symbol), market_data.get(symbol), price_history.get(symbol)
                 if not ind or not md or not hist:
                     continue
@@ -2378,34 +2287,18 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                 var_1h_est, _, _ = estimar_volatilidade_1h_3h_e_atr(symbol, bid, ind)
                 vwap_atual = obter_vwap_atual(md, hist)
 
-                em_cd = moeda_em_cooldown(symbol, agora_ts)
-                recompra_rapida_ok = False
-                motivo_recompra = ""
-                if em_cd:
-                    recompra_rapida_ok, motivo_recompra = avaliar_recompra_pressao_rapida(
-                        symbol, bid, md, vwap_atual, agora_mono, agora_ts
-                    )
-                    if not recompra_rapida_ok:
-                        if motivo_recompra.startswith("LATERAL_CURTA"):
-                            bloqueio_ciclo = bloqueio_ciclo or motivo_recompra
-                        if symbol not in positions:
-                            encerrar_watcher(symbol)
-                        continue
-                    cooldowns.pop(symbol, None)
+                rigor_3h_ok, motivo_3h = avaliar_rigor_recompra_3h(symbol, md, ind, bid, vwap_atual)
+                if not rigor_3h_ok:
+                    bloqueio_ciclo = bloqueio_ciclo or motivo_3h
+                    continue
 
-                if recompra_rapida_ok:
-                    motivo_timing = motivo_recompra
-                else:
-                    sinal_valido = validar_sinal_entrada(symbol, md, ind, bid, vwap_atual, tem_outras_opcoes)
-                    if not sinal_valido:
-                        _timing_estado.pop(symbol, None)
-                        continue
-                    tem_outras_opcoes = True
-                    timing_ok, motivo_timing = analista_timing_entrada(symbol, bid, md, ind, vwap_atual, agora_mono)
-                    if not timing_ok:
-                        bloqueio_ciclo = bloqueio_ciclo or f"TIMING ({symbol}:{motivo_timing})"
-                        continue
+                sinal_valido = validar_sinal_entrada(symbol, md, ind, bid, vwap_atual, tem_outras_opcoes)
+                if not sinal_valido:
+                    _timing_estado.pop(symbol, None)
+                    continue
 
+                tem_outras_opcoes = True
+                timing_ok, motivo_timing = analista_timing_entrada(symbol, bid, md, ind, vwap_atual, agora_mono)
                 perfil_entrada = classificar_perfil_entrada(symbol, md, ind, motivo_timing, bid, vwap_atual)
                 bypass_perfis = avaliar_bypass_perfis(md, ind, symbol=symbol, preco_atual=bid, vwap_atual=vwap_atual)
                 bypass_ok = bool(bypass_perfis.get(perfil_entrada, False))
@@ -2428,6 +2321,10 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                         f"| {motivo_timing} | {srsi_diag} | RSI {float(ind.get('rsi', 50.0)):.0f} "
                         f"| V3h {vol_3h_pct*100:.2f}%{bk_txt}"
                     )
+
+                if not timing_ok:
+                    bloqueio_ciclo = bloqueio_ciclo or f"TIMING ({symbol}:{motivo_timing})"
+                    continue
 
                 vagas_livres = MAX_POSICOES_SIMULTANEAS - len(positions)
                 if (
