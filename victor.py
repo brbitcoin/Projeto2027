@@ -59,13 +59,6 @@ WATCHDOG_CONGELAMENTO_SEG = float(os.getenv("WATCHDOG_CONGELAMENTO_SEG", "20.0")
 WATCHDOG_PAINEL_MAX_SEG = float(os.getenv("WATCHDOG_PAINEL_MAX_SEG", "15.0"))
 WATCHDOG_TICKERS_MAX_SEG = float(os.getenv("WATCHDOG_TICKERS_MAX_SEG", "25.0"))
 
-# Detector de lateralização de curtíssimo prazo — SOMENTE RECOMPRA
-RECOMPRA_LATERAL_JANELA_SEG = float(os.getenv("RECOMPRA_LATERAL_JANELA_SEG", "25.0"))
-RECOMPRA_LATERAL_MIN_AMOSTRAS = int(os.getenv("RECOMPRA_LATERAL_MIN_AMOSTRAS", "4"))
-RECOMPRA_LATERAL_AMPLITUDE_MAX_PCT = float(os.getenv("RECOMPRA_LATERAL_AMPLITUDE_MAX_PCT", "0.0035"))
-RECOMPRA_LATERAL_VAR_MAX_PCT = float(os.getenv("RECOMPRA_LATERAL_VAR_MAX_PCT", "0.0015"))
-RECOMPRA_ACELERACAO_MIN_PCT = float(os.getenv("RECOMPRA_ACELERACAO_MIN_PCT", "0.0018"))
-
 # Filtro de inclinação da EMA 7 e EMA 21
 EMA7_SLOPE_LOOKBACK = int(os.getenv("EMA7_SLOPE_LOOKBACK", "2"))
 EMA7_SLOPE_MIN_PCT = float(os.getenv("EMA7_SLOPE_MIN_PCT", "0.0002"))
@@ -140,8 +133,8 @@ TP_TEMPO_REAVALIACAO_SEG = float(os.getenv("TP_TEMPO_REAVALIACAO_SEG", "300.0"))
 # Saída parcial em stops largos (gatilho_queda_pct, fracao_do_restante)
 PARCIAL_STOP_LARGO_GATILHO_SL_PCT = float(os.getenv("PARCIAL_STOP_LARGO_GATILHO_SL_PCT", "0.042"))
 PARCIAL_GATILHOS_QUEDA = (
-    (0.020, 0.35),
-    (0.035, 0.35),
+    (0.020, 0.35),  # Em -2.0% com confirmação de fluxo, vende 35% do restante
+    (0.035, 0.35),  # Em -3.5% com confirmação de fluxo, vende 35% do restante
 )
 
 # Perfis de entrada mantidos (PREMIO, REPIQUE, PADRAO)
@@ -190,6 +183,7 @@ TRAILING_RECUO_BASE = float(os.getenv("TRAILING_RECUO_BASE", "0.0005"))
 # Pausa Global (PR / Trava Global) em 4% (sem modo de recuperação)
 PERDA_GLOBAL_MAX_PCT = float(os.getenv("PERDA_GLOBAL_MAX_PCT", "0.04"))
 PAUSA_GLOBAL_24H_SEG = 86400.0
+RECOMPRA_JANELA_24H_SEG = float(os.getenv("RECOMPRA_JANELA_24H_SEG", "86400.0"))
 MAX_PERGUNTAS_RETORNO_DIAS = 7
 PERDA_DIA_MAX_PCT = PERDA_GLOBAL_MAX_PCT
 
@@ -246,13 +240,10 @@ stats = {
 }
 market_data, price_history, active_workers, indicators_cache = {}, {}, {}, {}
 cooldowns = {}
+recompra_janelas_24h = {}
 ws_tickers_cache = {}
 positions = {}
 _timing_estado = {}
-
-# Memória de ciclos compra->venda e ticks curtos (15-30s) EXCLUSIVA para recompra
-_historico_ciclos_moeda = {}  # symbol -> {"ciclos": int, "ultimo_saida_ts": float, "ultimo_saida_preco": float, "ultimo_pnl": float}
-_ticks_curtos_recompra = {}   # symbol -> list of (ts_mono, preco)
 
 _ultimo_minuto_registrado = {}
 _ultimo_preco_periodo = {}
@@ -274,6 +265,40 @@ _db_conn = None
 _telegram_app = None
 _chat_ids_conhecidos = set()
 _venda_lock = asyncio.Lock()
+
+
+def registrar_janela_recompra_24h(symbol, ts_venda=None):
+    now = time.time() if ts_venda is None else float(ts_venda)
+    anterior = recompra_janelas_24h.get(symbol) or {}
+    ciclos_anteriores = int(anterior.get("ciclos_concluidos", 0) or 0)
+    recompra_janelas_24h[symbol] = {
+        "ts_venda": now,
+        "ate": now + RECOMPRA_JANELA_24H_SEG,
+        "ciclos_concluidos": ciclos_anteriores + 1,
+    }
+
+
+def consultar_modo_recompra_24h(symbol, agora_ts=None):
+    now = time.time() if agora_ts is None else float(agora_ts)
+    info = recompra_janelas_24h.get(symbol)
+    if not isinstance(info, dict):
+        return False, None
+    ate = float(info.get("ate", 0.0) or 0.0)
+    if now <= ate:
+        return True, info
+    recompra_janelas_24h.pop(symbol, None)
+    return False, None
+
+
+def podar_janelas_recompra_expiradas(agora_ts=None):
+    now = time.time() if agora_ts is None else float(agora_ts)
+    expiradas = [
+        sym for sym, info in list(recompra_janelas_24h.items())
+        if not isinstance(info, dict) or now > float(info.get("ate", 0.0) or 0.0)
+    ]
+    for sym in expiradas:
+        recompra_janelas_24h.pop(sym, None)
+    return len(expiradas)
 
 
 def _registrar_chat_id(chat_id):
@@ -450,9 +475,6 @@ def _podar_cache_ohlcv():
     for sym in list(_timing_estado.keys()):
         if (agora_mono - float((_timing_estado.get(sym) or {}).get("ts_pronto", 0.0))) > (TIMING_EXPIRA_SEG * 3.0):
             _timing_estado.pop(sym, None)
-    for sym in list(_ticks_curtos_recompra.keys()):
-        if sym not in active_workers and sym not in positions:
-            _ticks_curtos_recompra.pop(sym, None)
 
 
 def limpar_dados_antigos_3d(agora_ts=None, forcar_hora=False):
@@ -467,6 +489,7 @@ def limpar_dados_antigos_3d(agora_ts=None, forcar_hora=False):
         return
     _ultima_limpeza_hora_ts = now
     corte = now - JANELA_HISTORICO_3D_SEG
+    podar_janelas_recompra_expiradas(now)
     _podar_cache_ohlcv()
     try:
         conn = obter_db()
@@ -490,9 +513,8 @@ def limpar_todos_registros_3d():
     conn.commit()
     for d in (
         cooldowns,
+        recompra_janelas_24h,
         _timing_estado,
-        _historico_ciclos_moeda,
-        _ticks_curtos_recompra,
         _ultimo_minuto_registrado,
         _ultimo_preco_periodo,
         _ultimo_bloco_5m_dna,
@@ -542,124 +564,14 @@ def salvar_estado(forcar=False):
             "vwap_bypass_max_pct": VWAP_BYPASS_MAX_PCT,
             "atualizado_em": time.strftime("%Y-%m-%d %H:%M:%S"),
             "stats": stats,
+            "recompra_janela_24h_seg": RECOMPRA_JANELA_24H_SEG,
+            "recompra_janelas_24h": recompra_janelas_24h,
             "posicoes_abertas_qtd": len(positions),
             "positions": positions,
         }
         _escrever_json_atomico(ARQUIVO_ESTADO, payload)
     except Exception:
         pass
-
-
-def _registrar_tick_curto_recompra(symbol, preco, agora_mono):
-    preco_f = float(preco or 0.0)
-    if preco_f <= 0.0:
-        return
-    lista = _ticks_curtos_recompra.setdefault(symbol, [])
-    lista.append((agora_mono, preco_f))
-    corte = agora_mono - max(RECOMPRA_LATERAL_JANELA_SEG, 30.0)
-    while lista and lista[0][0] < corte:
-        lista.pop(0)
-
-
-def _registrar_ciclo_compra_venda(symbol, preco_saida, pnl_usd, agora_ts):
-    prev = _historico_ciclos_moeda.get(symbol) or {}
-    ciclos = int(prev.get("ciclos", 0)) + 1
-    _historico_ciclos_moeda[symbol] = {
-        "ciclos": ciclos,
-        "ultimo_saida_ts": float(agora_ts),
-        "ultimo_saida_preco": float(preco_saida or 0.0),
-        "ultimo_pnl": float(pnl_usd or 0.0),
-    }
-
-
-def moeda_ja_teve_ciclo_compra_venda(symbol):
-    info = _historico_ciclos_moeda.get(symbol)
-    if info and int(info.get("ciclos", 0)) >= 1:
-        return True
-    try:
-        conn = obter_db()
-        row = conn.execute(
-            "SELECT COUNT(*), MAX(ts), MAX(exit_price) FROM trades_moeda WHERE symbol = ? AND motivo_saida NOT LIKE 'PARCIAL_SL_%';",
-            (symbol,),
-        ).fetchone()
-        cnt = int((row[0] if row else 0) or 0)
-        if cnt >= 1:
-            _historico_ciclos_moeda[symbol] = {
-                "ciclos": cnt,
-                "ultimo_saida_ts": float((row[1] if row else 0.0) or 0.0),
-                "ultimo_saida_preco": float((row[2] if row else 0.0) or 0.0),
-                "ultimo_pnl": 0.0,
-            }
-            return True
-    except Exception:
-        pass
-    return False
-
-
-def avaliar_recompra_lateralizacao(symbol, preco_atual, md, ind, agora_mono):
-    """
-    Detector de lateralização de curtíssimo prazo — USADO EXCLUSIVAMENTE NA RECOMPRA.
-    Retorna (permitir: bool, modo: str, motivo: str).
-    """
-    janela_inicio = agora_mono - RECOMPRA_LATERAL_JANELA_SEG
-    amostras = [p for ts_m, p in (_ticks_curtos_recompra.get(symbol) or []) if ts_m >= janela_inicio and p > 0.0]
-    if len(amostras) < RECOMPRA_LATERAL_MIN_AMOSTRAS:
-        closes = (price_history.get(symbol) or {}).get("close") or []
-        amostras = [float(x) for x in closes[-RECOMPRA_LATERAL_MIN_AMOSTRAS:] if float(x or 0.0) > 0.0]
-
-    if len(amostras) < 2:
-        return True, "RECOMPRA_PADRAO", "SEM_AMOSTRA_CURTA"
-
-    arr = np.asarray(amostras, dtype=float)
-    p_ini = max(float(arr[0]), 1e-9)
-    p_fim = max(float(preco_atual or arr[-1]), 1e-9)
-    p_min = float(np.min(arr))
-    p_max = float(np.max(arr))
-
-    amplitude_pct = (p_max - p_min) / p_ini
-    var_curta_pct = (p_fim - p_ini) / p_ini
-    pico_anterior = float(np.max(arr[:-1])) if len(arr) > 1 else p_ini
-    rompeu_microtopo = p_fim > pico_anterior * 1.0005
-
-    # Fundos mais altos na janela curta
-    metade = max(1, len(arr) // 2)
-    fundo_1 = float(np.min(arr[:metade]))
-    fundo_2 = float(np.min(arr[metade:]))
-    fundos_mais_altos = fundo_2 >= fundo_1
-
-    md_d = md or {}
-    ind_d = ind or {}
-    buy_v = float(md_d.get("buy", 0.0))
-    sell_v = float(md_d.get("sell", 0.0))
-    cvd_positivo = (buy_v - sell_v) > 0.0
-    ob_top5 = float(md_d.get("ob_pressao_top5", md_d.get("ob_pressao", 0.0)))
-    imb = float(ind_d.get("imbalance", md_d.get("imbalance", 0.0)))
-    srsi_diag = str(ind_d.get("stoch_rsi_diag", "NEUTRO"))
-
-    lateral_curta = (
-        amplitude_pct <= RECOMPRA_LATERAL_AMPLITUDE_MAX_PCT
-        and abs(var_curta_pct) <= RECOMPRA_LATERAL_VAR_MAX_PCT
-    )
-    aceleracao_compradora = (
-        var_curta_pct >= RECOMPRA_ACELERACAO_MIN_PCT
-        and cvd_positivo
-        and ob_top5 >= TIMING_BOOK_TOP5_MIN
-        and imb >= IMBALANCE_FAIXA_MIN
-    )
-
-    # 1) Bloqueia quando CVD está positivo, mas o preço não consegue avançar em lateralização
-    if lateral_curta and cvd_positivo and not rompeu_microtopo:
-        return False, "BLOQUEADA", f"LATERAL_CVD_SEM_AVANCO(amp={amplitude_pct*100:.2f}%)"
-
-    # 2) Se está lateralizado, só libera recompra se houver aceleração compradora + rompimento de microtopo
-    if lateral_curta and not (aceleracao_compradora and rompeu_microtopo):
-        return False, "BLOQUEADA", f"LATERAL_CURTA(amp={amplitude_pct*100:.2f}%)"
-
-    # 3) Fora de lateralização: se há retomada/aceleração confirmada, marca RECOMPRA_ACELERADA
-    if aceleracao_compradora and (rompeu_microtopo or fundos_mais_altos or srsi_diag == "REVERSAO_ALTA_REATIVA"):
-        return True, "RECOMPRA_ACELERADA", f"RETOMADA_OK(var={var_curta_pct*100:+.2f}%)"
-
-    return True, "RECOMPRA_PADRAO", f"LIVRE(var={var_curta_pct*100:+.2f}%)"
 
 
 async def semear_vwap_binance(exchange, symbol):
@@ -1378,7 +1290,6 @@ def encerrar_watcher(symbol):
         price_history,
         indicators_cache,
         _timing_estado,
-        _ticks_curtos_recompra,
         _ultimo_minuto_registrado,
         _ultimo_preco_periodo,
         _ultimo_bloco_5m_dna,
@@ -1814,7 +1725,6 @@ async def _stream_orderbook(exchange, symbol):
             agora_mono = time.monotonic()
             spread_pct = ((ask - bid) / max(bid, 1e-9)) if ask > bid else 0.0
             atualizar_bloco_5m_em_tempo_real(symbol, bid)
-            _registrar_tick_curto_recompra(symbol, bid, agora_mono)
             ob_pressao, ob_pressao_top5, vol_bids_n, vol_asks_n, niveis_lidos = calcular_pressao_book_10_niveis(bids, asks)
             md = market_data.get(symbol)
             if md is not None:
@@ -2055,6 +1965,7 @@ async def avaliar_e_atualizar_posicao(symbol, bid, pos, agora_mono, agora_ts=Non
     pos["pico_pct"] = pico_pct
     tempo_aberta = max(0.0, agora_mono - float(pos.get("ts_compra_mono", agora_mono)))
 
+    # 1) Trailing stop (ativação em 0.40%)
     if pico_pct >= TRAILING_ATIVACAO_FIXA:
         pos["trailing_ativo"] = True
         recuo_atual = _calcular_recuo_trailing_adaptativo(pico_pct)
@@ -2064,6 +1975,7 @@ async def avaliar_e_atualizar_posicao(symbol, bid, pos, agora_mono, agora_ts=Non
             pos["sl"] = preco_trailing
             pos["sl_pct_efetivo"] = (preco_trailing - entry) / entry
 
+    # 2) Saída parcial em stops largos com confirmação de fluxo (sem corte por hora)
     sl_inicial_pct = float(pos.get("sl_base_pct", pos.get("sl_pct", SL_ATR_TETO_PCT)))
     if (not pos.get("trailing_ativo")) and sl_inicial_pct >= PARCIAL_STOP_LARGO_GATILHO_SL_PCT and var_pct < 0.0:
         parciais_feitas = set(pos.get("parciais_sl_feitas") or [])
@@ -2081,6 +1993,7 @@ async def avaliar_e_atualizar_posicao(symbol, bid, pos, agora_mono, agora_ts=Non
                         return True, 0.0, "PARCIAL_ZEROU"
                 break
 
+    # 3) Janela 10m e reavaliações de 5m: se estiver acima das taxas, vende na reversão
     ultimo_check_tp = float(pos.get("tp_tempo_ultimo_check_mono", 0.0) or 0.0)
     ciclo_tp = int(pos.get("tp_tempo_ultimo_ciclo", 0) or 0)
     pode_checar_tp = (
@@ -2103,6 +2016,7 @@ async def avaliar_e_atualizar_posicao(symbol, bid, pos, agora_mono, agora_ts=Non
                     if pnl_usd > 0.0:
                         return True, pnl_usd, f"TP_TEMPO_{min_equiv}M_REVERSAO"
 
+    # 4) Stop Loss / Trailing direto
     if bid <= float(pos.get("sl", 0.0)):
         pnl_usd = calcular_pnl_liquido_binance(pos["valor_usd"], entry, bid)
         if pos.get("trailing_ativo"):
@@ -2126,7 +2040,7 @@ async def executar_fechamento_posicao(symbol, pos, bid, origem_preco, pnl_usd, m
             stats["lucro_liq"] = float(stats.get("lucro_liq", 0.0) or 0.0) + pnl_usd
             param = reanalisar_e_registrar_trade(symbol, pos, bid, pnl_usd, motivo)
             registrar_cooldown_venda(symbol, param.get("lockdown_seg", 900.0), param.get("tipo_cd", "LOCK"))
-            _registrar_ciclo_compra_venda(symbol, bid, pnl_usd, agora_ts)
+            registrar_janela_recompra_24h(symbol, agora_ts)
             stats["ultima_venda"] = (
                 f"{symbol} ({motivo}) ${pnl_usd:+.2f} @ {formatar_preco(bid)} [{origem_preco}]"
             )
@@ -2309,7 +2223,6 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                     else float((tickers.get(s) or {}).get("last") or 0.0)
                 )
                 if preco_s > 0:
-                    _registrar_tick_curto_recompra(s, preco_s, agora_mono)
                     registrar_periodo_moeda(s, preco_s, indicators_cache.get(s), market_data.get(s), agora_ts)
 
             moeda_propicia_encontrada = "Nenhuma no momento"
@@ -2371,18 +2284,6 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                     _timing_estado.pop(symbol, None)
                     continue
 
-                # Detector de lateralização SOMENTE na recompra (moeda já comprada e vendida)
-                eh_recompra = moeda_ja_teve_ciclo_compra_venda(symbol)
-                modo_recompra = "COMPRA_INICIAL"
-                if eh_recompra:
-                    recompra_ok, modo_recompra, motivo_recompra = avaliar_recompra_lateralizacao(
-                        symbol, bid, md, ind, agora_mono
-                    )
-                    if not recompra_ok:
-                        _timing_estado.pop(symbol, None)
-                        bloqueio_ciclo = bloqueio_ciclo or f"RECOMPRA_{motivo_recompra}"
-                        continue
-
                 tem_outras_opcoes = True
                 timing_ok, motivo_timing = analista_timing_entrada(symbol, bid, md, ind, vwap_atual, agora_mono)
                 perfil_entrada = classificar_perfil_entrada(symbol, md, ind, motivo_timing, bid, vwap_atual)
@@ -2402,11 +2303,10 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                 if moeda_propicia_encontrada == "Nenhuma no momento":
                     bk_txt = f" | BK[{alertas_book}]" if alertas_book else ""
                     bp_tag = "BP:OK" if bypass_ok else "BP:NO"
-                    rec_tag = f" | {modo_recompra}" if eh_recompra else ""
                     moeda_propicia_encontrada = (
                         f"{symbol} [{perfil_entrada} {bp_tag} SL=-{sl_pct*100:.2f}%] ${valor_usd:.2f} "
                         f"| {motivo_timing} | {srsi_diag} | RSI {float(ind.get('rsi', 50.0)):.0f} "
-                        f"| V3h {vol_3h_pct*100:.2f}%{rec_tag}{bk_txt}"
+                        f"| V3h {vol_3h_pct*100:.2f}%{bk_txt}"
                     )
 
                 if not timing_ok:
@@ -2419,10 +2319,19 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                     and symbol not in positions
                     and saldo_disponivel_composto() >= valor_usd
                 ):
+                    modo_recompra_24h, info_recompra = consultar_modo_recompra_24h(symbol, agora_ts)
+                    modo_entrada = "RECOMPRA_24H" if modo_recompra_24h else "COMPRA_NORMAL"
+                    restante_recompra_h = (
+                        max(0.0, (float(info_recompra.get("ate", 0.0)) - agora_ts) / 3600.0)
+                        if (modo_recompra_24h and isinstance(info_recompra, dict))
+                        else 0.0
+                    )
                     positions[symbol] = {
                         "tier": "FIXO",
+                        "modo_entrada": modo_entrada,
+                        "recompra_24h_ativa": modo_recompra_24h,
+                        "recompra_ate_ts": float((info_recompra or {}).get("ate", 0.0)) if modo_recompra_24h else 0.0,
                         "perfil": perfil_entrada,
-                        "tipo_entrada": modo_recompra,
                         "bypass_ok": bypass_ok,
                         "premium": (perfil_entrada == "PREMIO"),
                         "ultimo_bid_eval": bid,
@@ -2459,14 +2368,14 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                     stats["compras_total"] = int(stats.get("compras_total", 0)) + 1
                     stats["volume_comprado_usd"] = float(stats.get("volume_comprado_usd", 0.0)) + valor_usd
                     stats["ts_ultima_compra"] = agora_ts
-                    rec_txt = f" ({modo_recompra})" if eh_recompra else ""
+                    tag_modo = f"{modo_entrada} {restante_recompra_h:.1f}h" if modo_recompra_24h else modo_entrada
                     stats["ultima_compra"] = (
-                        f"#{stats['compras_total']} {symbol} [{perfil_entrada} SL=-{sl_pct*100:.2f}%]{rec_txt} ${valor_usd:.2f} "
+                        f"#{stats['compras_total']} {symbol} [{modo_entrada} | {perfil_entrada} SL=-{sl_pct*100:.2f}%] ${valor_usd:.2f} "
                         f"@ {formatar_preco(bid)} ({motivo_timing} | V3h {vol_3h_pct*100:.2f}%)"
                     )
-                    stats["ultima_tier"] = f"{perfil_entrada} SL=-{sl_pct*100:.2f}% (${valor_usd:.2f})"
+                    stats["ultima_tier"] = f"{tag_modo} | {perfil_entrada} SL=-{sl_pct*100:.2f}% (${valor_usd:.2f})"
                     stats["status"] = (
-                        f"[SIM] Comprado [{perfil_entrada} SL=-{sl_pct*100:.2f}%]{rec_txt} {symbol} @ {formatar_preco(bid)} "
+                        f"[SIM] Comprado [{tag_modo} | {perfil_entrada} SL=-{sl_pct*100:.2f}%] {symbol} @ {formatar_preco(bid)} "
                         f"| {motivo_timing} ({len(positions)}/{MAX_POSICOES_SIMULTANEAS})"
                     )
                     salvar_estado(forcar=True)
@@ -2550,6 +2459,7 @@ def montar_relatorio_telegram():
         f"💹 <b>Juros Compostos:</b> {comp['fator_banca']:.4f}x | <b>Dia:</b> {comp['lucro_dia_pct']:+.2f}% | "
         f"<b>1 Ano:</b> ${comp['previsao_1_ano_usd']:+,.2f}\n"
         f"🗄️ <b>DB 3D:</b> {qtd_per} per. | {qtd_dna} DNA5m | {qtd_tr} trades\n"
+        f"♻️ <b>Recompra 24h:</b> {len([s for s in recompra_janelas_24h if consultar_modo_recompra_24h(s, now_ts)[0]])} ativas | <b>Expira:</b> 24h após venda\n"
         f"📏 <b>Mão:</b> Fixa ${VALOR_TRADE_FIXO_USD:.2f} (sem tiers) | <b>Perfis:</b> PREMIO/REPIQUE/PADRAO\n"
         f"⏱️ <b>TP Tempo:</b> 1ª {TP_TEMPO_MIN_SEG/60:.0f}m, depois cada {TP_TEMPO_REAVALIACAO_SEG/60:.0f}m (&gt;={TAXA_BINANCE_TOTAL*100:.2f}%)\n"
         f"🚀 <b>Bypass:</b> VWAP &lt;={VWAP_BYPASS_MAX_PCT*100:.1f}%\n"
