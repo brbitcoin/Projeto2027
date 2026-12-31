@@ -35,8 +35,7 @@ except Exception:
 asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
 
 # --- CONFIGURAÇÕES ---
-TOKEN_TELEGRAM = os.getenv("TELEGRAM_TOKEN", "9017216769:AAFvv9kjSzsxThiN-aNEW0LjJYgd-OOMj-s
-").strip()
+TOKEN_TELEGRAM = os.getenv("TELEGRAM_TOKEN","9017216769:AAFvv9kjSzsxThiN-aNEW0LjJYgd-OOMj-s").strip()
 ARQUIVO_ESTADO = os.getenv("ARQUIVO_ESTADO", "estado_bot.json")
 PASTA_REGISTROS = os.getenv("PASTA_REGISTROS", "dados_3d")
 ARQUIVO_DB_3D = os.getenv("ARQUIVO_DB_3D", os.path.join(PASTA_REGISTROS, "inteligencia_3d.db"))
