@@ -38,8 +38,7 @@ except Exception:
 asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
 
 # --- CONFIGURAÇÕES ---
-TOKEN_TELEGRAM = os.getenv("TELEGRAM_TOKEN", "9017216769:AAFvv9kjSzsxThiN-aNEW0LjJYgd-OOMj-s
-").strip()
+TOKEN_TELEGRAM = os.getenv("TELEGRAM_TOKEN", "9017216769:AAFvv9kjSzsxThiN-aNEW0LjJYgd-OOMj-s").strip()
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 TELEGRAM_BOT_URL = os.getenv("TELEGRAM_BOT_URL", "https://t.me/Sniperv13_bot").strip()
 ARQUIVO_ESTADO = os.getenv("ARQUIVO_ESTADO", "estado_bot.json")
