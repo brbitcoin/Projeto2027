@@ -1125,6 +1125,12 @@ def avaliar_bypass_perfis(md: dict[str, Any] | None, ind: dict[str, Any] | None 
 
 
 def calcular_score_qualidade_entrada(symbol: str, md: dict[str, Any], ind: dict[str, Any], preco_atual: float, vwap_atual: float) -> tuple[str, float, float]:
+    """
+    Classifica a qualidade da entrada (REPIQUE, PADRAO, PREMIO) com base nos critérios
+    do print (EMAs alinhadas/inclinadas, ADX, CVD/agressão, VWAP, order book e sem divergência severa)
+    e retorna (qualidade, score_0_100, multiplicador_investimento).
+    NÃO altera stop loss.
+    """
     bp = avaliar_bypass_perfis(md, ind, symbol=symbol, preco_atual=preco_atual, vwap_atual=vwap_atual)
     buy_v, sell_v = float(md.get("buy", 0.0)), float(md.get("sell", 0.0))
     cvd = buy_v - sell_v
@@ -1174,6 +1180,10 @@ def calcular_valor_trade_por_qualidade(qualidade: str) -> tuple[float, float]:
 # 6. MÓDULO B: STOP LOSS, TRAILING, PARCIAIS E FECHAMENTO (INDEPENDENTE)
 # ==============================================================================
 def calcular_sl_atr_e_filtro_3h(symbol: str, preco_compra: float, ind: dict[str, Any]) -> tuple[float, float, bool]:
+    """
+    Motor de Stop Loss totalmente independente da qualidade (REPIQUE/PADRAO/PREMIO).
+    Usa apenas ATR / 6h / 3h e limites globais de risco.
+    """
     entry = max(float(preco_compra or 0.0), 1e-9)
     seed_3h = STATE.ohlcv_1h_3h_cache.get(symbol) or {}
     seed_5m = STATE.ohlcv_5m_binance_cache.get(symbol) or {}
@@ -2078,11 +2088,13 @@ async def market_supervisor(exchange: Any, iniciar_tickers: bool = True) -> None
                 tem_outras_opcoes = True
                 timing_ok, motivo_timing = analista_timing_entrada(symbol, bid, md, ind, vwap_atual, agora_mono)
 
+                # 1) Qualidade & valor do investimento (independente do SL)
                 qualidade_entrada, score_qualidade, mult_qualidade = calcular_score_qualidade_entrada(
                     symbol, md, ind, bid, vwap_atual
                 )
                 valor_usd, mult_qualidade = calcular_valor_trade_por_qualidade(qualidade_entrada)
 
+                # 2) Stop Loss (independente da qualidade)
                 sl_pct, vol_3h_pct, expelir_sl = calcular_sl_atr_e_filtro_3h(symbol, bid, ind)
                 if expelir_sl:
                     bloqueio_ciclo = f"FILTRO_3H ({symbol} {vol_3h_pct * 100:.2f}%)"
@@ -2331,7 +2343,7 @@ def montar_relatorio_telegram() -> str:
         f"💹 <b>Juros Compostos:</b> {comp['fator_banca']:.4f}x | <b>Dia:</b> {comp['lucro_dia_pct']:+.2f}% | "
         f"<b>1 Ano:</b> ${comp['previsao_1_ano_usd']:+,.2f}\n"
         f"🗄️ <b>DB 3D:</b> {qtd_per} per. | {qtd_dna} DNA5m | {qtd_tr} trades\n"
-        f"♻️ <b>Recompra 1h:</b> {len([s for s in STATE.recompra_janelas_24h if consultar_modo_recompra_24h(s, now_ts)[0]])} ativas | <b>Expira:</b> 1h após venda\n"
+        f"♻️ <b>Recompra 24h:</b> {len([s for s in STATE.recompra_janelas_24h if consultar_modo_recompra_24h(s, now_ts)[0]])} ativas | <b>Expira:</b> 24h após venda\n"
         f"📏 <b>Mão por Qualidade:</b> REPIQUE {CFG.mult_repique:.1f}x | PADRAO {CFG.mult_padrao:.1f}x | PREMIO {CFG.mult_premio:.1f}x\n"
         f"⏱️ <b>TP Tempo:</b> 1ª {CFG.tp_tempo_min_seg / 60:.0f}m, depois cada {CFG.tp_tempo_reavaliacao_seg / 60:.0f}m (&gt;={CFG.taxa_binance_total * 100:.2f}%)\n"
         f"🚀 <b>Bypass:</b> VWAP &lt;={CFG.vwap_bypass_max_pct * 100:.1f}%\n"
