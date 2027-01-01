@@ -185,7 +185,7 @@ class Config:
 
     perda_global_max_pct: float = float(os.getenv("PERDA_GLOBAL_MAX_PCT", "0.04"))
     pausa_global_24h_seg: float = 86400.0
-    recompra_janela_24h_seg: float = float(os.getenv("RECOMPRA_JANELA_24H_SEG", "3600.0"))
+    recompra_janela_24h_seg: float = float(os.getenv("RECOMPRA_JANELA_24H_SEG", "86400.0"))
     max_perguntas_retorno_dias: int = 7
 
     banca_inicial: float = float(os.getenv("BANCA_INICIAL", "3000.0"))
