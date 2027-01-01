@@ -109,7 +109,6 @@ class Config:
     mult_repique: float = float(os.getenv("MULT_QUALIDADE_REPIQUE", "1.0"))
     mult_padrao: float = float(os.getenv("MULT_QUALIDADE_PADRAO", "1.5"))
     mult_premio: float = float(os.getenv("MULT_QUALIDADE_PREMIO", "2.0"))
-    # Teto opcional por trade (0 = sem teto extra além do saldo livre e exposição global)
     valor_trade_max_usd: float = float(os.getenv("VALOR_TRADE_MAX_USD", "0.0"))
 
     timing_janela_min_seg: float = float(os.getenv("TIMING_JANELA_MIN_SEG", "1.0"))
@@ -130,9 +129,9 @@ class Config:
     # --- MOTOR DE STOP LOSS (TOTALMENTE SEPARADO DA QUALIDADE DA ENTRADA) ---
     sl_folga_6h_decimal: float = float(os.getenv("SL_FOLGA_6H_DECIMAL", "0.20"))
     sl_min_6h_pct: float = float(os.getenv("SL_MIN_6H_PCT", "0.025"))
-    sl_max_6h_pct: float = float(os.getenv("SL_MAX_6H_PCT", "0.040"))
+    sl_max_6h_pct: float = float(os.getenv("SL_MAX_6H_PCT", "0.060"))
     sl_atr_mult: float = float(os.getenv("SL_ATR_MULT", "1.8"))
-    sl_atr_teto_pct: float = float(os.getenv("SL_ATR_TETO_PCT", "0.040"))
+    sl_atr_teto_pct: float = float(os.getenv("SL_ATR_TETO_PCT", "0.060"))
     sl_expelir_3h_max_pct: float = float(os.getenv("SL_EXPELIR_3H_MAX_PCT", "0.080"))
     sl_expelir_ratio_3h: float = float(os.getenv("SL_EXPELIR_RATIO_3H", "2.2"))
     tp_tempo_min_seg: float = float(os.getenv("TP_TEMPO_MIN_SEG", "600.0"))
@@ -183,7 +182,7 @@ class Config:
     trailing_ativacao_fixa: float = 0.0040
     trailing_recuo_base: float = float(os.getenv("TRAILING_RECUO_BASE", "0.0005"))
 
-    perda_global_max_pct: float = float(os.getenv("PERDA_GLOBAL_MAX_PCT", "0.04"))
+    perda_global_max_pct: float = float(os.getenv("PERDA_GLOBAL_MAX_PCT", "0.06"))
     pausa_global_24h_seg: float = 86400.0
     recompra_janela_24h_seg: float = float(os.getenv("RECOMPRA_JANELA_24H_SEG", "86400.0"))
     max_perguntas_retorno_dias: int = 7
@@ -242,7 +241,7 @@ class BotState:
             "reconexoes_watchdog": 0,
             "alerta_watchdog": "OK",
             "erros_db": 0,
-            "status": "Simulador WS | Mão por Qualidade (1.0x/1.5x/2.0x) | SL Independente",
+            "status": "Simulador WS | Mão por Qualidade (1.0x/1.5x/2.0x) | SL até -6% Independente",
             "ultima_tier": "QUALIDADE",
             "latencia": 0.0,
             "ram_pct": None,
@@ -1125,12 +1124,6 @@ def avaliar_bypass_perfis(md: dict[str, Any] | None, ind: dict[str, Any] | None 
 
 
 def calcular_score_qualidade_entrada(symbol: str, md: dict[str, Any], ind: dict[str, Any], preco_atual: float, vwap_atual: float) -> tuple[str, float, float]:
-    """
-    Classifica a qualidade da entrada (REPIQUE, PADRAO, PREMIO) com base nos critérios
-    do print (EMAs alinhadas/inclinadas, ADX, CVD/agressão, VWAP, order book e sem divergência severa)
-    e retorna (qualidade, score_0_100, multiplicador_investimento).
-    NÃO altera stop loss.
-    """
     bp = avaliar_bypass_perfis(md, ind, symbol=symbol, preco_atual=preco_atual, vwap_atual=vwap_atual)
     buy_v, sell_v = float(md.get("buy", 0.0)), float(md.get("sell", 0.0))
     cvd = buy_v - sell_v
@@ -1182,7 +1175,7 @@ def calcular_valor_trade_por_qualidade(qualidade: str) -> tuple[float, float]:
 def calcular_sl_atr_e_filtro_3h(symbol: str, preco_compra: float, ind: dict[str, Any]) -> tuple[float, float, bool]:
     """
     Motor de Stop Loss totalmente independente da qualidade (REPIQUE/PADRAO/PREMIO).
-    Usa apenas ATR / 6h / 3h e limites globais de risco.
+    Usa apenas ATR / 6h / 3h e limites globais de risco (teto -6%).
     """
     entry = max(float(preco_compra or 0.0), 1e-9)
     seed_3h = STATE.ohlcv_1h_3h_cache.get(symbol) or {}
@@ -2088,13 +2081,11 @@ async def market_supervisor(exchange: Any, iniciar_tickers: bool = True) -> None
                 tem_outras_opcoes = True
                 timing_ok, motivo_timing = analista_timing_entrada(symbol, bid, md, ind, vwap_atual, agora_mono)
 
-                # 1) Qualidade & valor do investimento (independente do SL)
                 qualidade_entrada, score_qualidade, mult_qualidade = calcular_score_qualidade_entrada(
                     symbol, md, ind, bid, vwap_atual
                 )
                 valor_usd, mult_qualidade = calcular_valor_trade_por_qualidade(qualidade_entrada)
 
-                # 2) Stop Loss (independente da qualidade)
                 sl_pct, vol_3h_pct, expelir_sl = calcular_sl_atr_e_filtro_3h(symbol, bid, ind)
                 if expelir_sl:
                     bloqueio_ciclo = f"FILTRO_3H ({symbol} {vol_3h_pct * 100:.2f}%)"
