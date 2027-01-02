@@ -133,15 +133,6 @@ class Config:
     tp_tempo_min_seg: float = float(os.getenv("TP_TEMPO_MIN_SEG", "600.0"))
     tp_tempo_reavaliacao_seg: float = float(os.getenv("TP_TEMPO_REAVALIACAO_SEG", "300.0"))
 
-    parcial_stop_largo_gatilho_sl_pct: float = float(os.getenv("PARCIAL_STOP_LARGO_GATILHO_SL_PCT", "0.025"))
-    parcial_gatilhos_queda: tuple[tuple[float, float], ...] = (
-        (0.012, 0.35),
-        (0.022, 0.35),
-    )
-
-    premio_sl_piso_pct: float = float(os.getenv("PREMIO_SL_PISO_PCT", "0.012"))
-    premio_sl_margem_extra_pct: float = float(os.getenv("PREMIO_SL_MARGEM_EXTRA_PCT", "0.002"))
-
     fluxo_queda_imb_max: float = float(os.getenv("FLUXO_QUEDA_IMB_MAX", "-0.12"))
     fluxo_queda_ob_max: float = float(os.getenv("FLUXO_QUEDA_OB_MAX", "-0.10"))
     fluxo_forca_imb_min: float = float(os.getenv("FLUXO_FORCA_IMB_MIN", "0.10"))
@@ -240,7 +231,7 @@ class BotState:
             "reconexoes_watchdog": 0,
             "alerta_watchdog": "OK",
             "erros_db": 0,
-            "status": "Simulador WS 12x$250 | Bypass Unico | SL -0.8%..-4.0% | Recompra 30m",
+            "status": "Simulador WS 12x$250 | Bypass Unico | SL Original | Recompra 30m",
             "ultima_tier": "FIXO $250",
             "latencia": 0.0,
             "ram_pct": None,
@@ -548,7 +539,7 @@ def salvar_estado(forcar: bool = False) -> None:
                 "modo_entrada": "APENAS_BYPASS",
                 "modo_tiers": "DESATIVADO_IGUAIS",
                 "modo_recuperacao": "DESATIVADO",
-                "sl_modo": "FAIXA_08_40_BYPASS_PARCIAL",
+                "sl_modo": "ATR_ORIGINAL",
                 "sl_atr_mult": CFG.sl_atr_mult,
                 "sl_min_pct": CFG.sl_min_6h_pct,
                 "sl_max_pct": CFG.sl_teto_premio_largo_pct,
@@ -1086,7 +1077,7 @@ def registrar_periodo_moeda(symbol: str, preco: float, ind: dict[str, Any] | Non
 
 
 # ==============================================================================
-# 5. REGRAS DE ENTRADA, BYPASS, SL E SAÍDAS
+# 5. REGRAS DE ENTRADA, BYPASS, SL (ORIGINAL) E SAÍDAS
 # ==============================================================================
 def avaliar_bypass_perfis(md: dict[str, Any] | None, ind: dict[str, Any] | None = None, symbol: str | None = None, preco_atual: float = 0.0, vwap_atual: float = 0.0) -> dict[str, bool]:
     md, ind = md or {}, ind or {}
@@ -1141,23 +1132,16 @@ def calcular_sl_atr_e_filtro_3h(symbol: str, preco_compra: float, ind: dict[str,
         min_6h = float((STATE.ohlcv_6h_cache.get(symbol) or {}).get("min_6h", 0.0) or 0.0)
         sl_base_pct = ((entry - min_6h) / entry) * (1.0 + CFG.sl_folga_6h_decimal) if (0.0 < min_6h < entry) else CFG.sl_min_6h_pct
 
-    piso_geral = CFG.sl_min_6h_pct  # 0.8%
     if perfil == "PREMIO" and bypass_ok:
-        teto_sl = CFG.sl_teto_premio_largo_pct  # 4.0%
-        piso_perfil = max(piso_geral, CFG.premio_sl_piso_pct)  # 1.2%
-        sl_calc = max(sl_base_pct, piso_perfil)
-        if sl_calc < teto_sl:
-            sl_calc = min(teto_sl, sl_calc + CFG.premio_sl_margem_extra_pct)
-        sl_pct = float(np.clip(sl_calc, piso_perfil, teto_sl))
+        teto_sl = CFG.sl_teto_premio_largo_pct
     elif perfil == "PADRAO" and bypass_ok:
-        teto_sl = CFG.sl_teto_padrao_largo_pct  # 3.2%
-        sl_pct = float(np.clip(sl_base_pct, piso_geral, teto_sl))
+        teto_sl = CFG.sl_teto_padrao_largo_pct
     elif perfil == "REPIQUE" and bypass_ok:
-        teto_sl = CFG.sl_teto_repique_largo_pct  # 2.5%
-        sl_pct = float(np.clip(sl_base_pct, piso_geral, teto_sl))
+        teto_sl = CFG.sl_teto_repique_largo_pct
     else:
-        teto_sl = CFG.sl_atr_teto_pct  # 2.5%
-        sl_pct = float(np.clip(sl_base_pct, piso_geral, teto_sl))
+        teto_sl = CFG.sl_atr_teto_pct
+
+    sl_pct = float(min(sl_base_pct, teto_sl))
 
     min_3h = float(seed_3h.get("min_3h", 0.0) or 0.0)
     vol_3h_pct = max(vol_3h_est, (entry - min_3h) / entry) if (0.0 < min_3h < entry) else vol_3h_est
@@ -1397,40 +1381,7 @@ def registrar_cooldown_venda(symbol: str, duracao_seg: float, tipo_cd: str) -> N
     STATE.cooldowns[symbol] = {"ate": agora + float(duracao_seg), "duracao": float(duracao_seg), "motivo": tipo_cd}
 
 
-async def _executar_saida_parcial_queda(symbol: str, pos: dict[str, Any], bid: float, origem_preco: str, idx_gatilho: int, gatilho_pct: float, frac_venda: float, agora_ts: float) -> bool:
-    async with STATE.venda_lock:
-        if symbol not in STATE.positions:
-            return False
-        parciais_feitas = set(pos.get("parciais_sl_feitas") or [])
-        if idx_gatilho in parciais_feitas:
-            return False
-        valor_restante = float(pos.get("valor_usd", 0.0) or 0.0)
-        valor_venda = valor_restante * float(frac_venda)
-        if valor_venda <= 0.0:
-            return False
-        entry = float(pos.get("entry", 0.0) or 0.0)
-        pnl_parte = calcular_pnl_liquido_binance(valor_venda, entry, bid)
-        novo_restante = max(0.0, valor_restante - valor_venda)
-        pos["valor_usd"] = novo_restante
-        pos["amount"] = novo_restante / max(bid, 1e-9)
-        parciais_feitas.add(idx_gatilho)
-        pos["parciais_sl_feitas"] = sorted(parciais_feitas)
-
-        STATE.stats["banca"] = max(0.0, float(STATE.stats.get("banca", CFG.banca_inicial) or 0.0) + pnl_parte)
-        STATE.stats["lucro_liq"] = float(STATE.stats.get("lucro_liq", 0.0) or 0.0) + pnl_parte
-        if pnl_parte < 0:
-            STATE.stats["loss"] += 1
-        motivo_parcial = f"PARCIAL_SL_{idx_gatilho + 1}_-{gatilho_pct * 100:.1f}%"
-        reanalisar_e_registrar_trade(symbol, {**pos, "valor_usd": valor_venda}, bid, pnl_parte, motivo_parcial)
-        STATE.stats["ultima_venda"] = f"{symbol} ({motivo_parcial} {frac_venda * 100:.0f}%) ${pnl_parte:+.2f} @ {formatar_preco(bid)} [{origem_preco}]"
-        STATE.stats["ts_ultima_venda"] = agora_ts
-        STATE.stats["status"] = f"[SIM] Parcial {symbol} ({motivo_parcial}) ${pnl_parte:+.2f} | rest=${novo_restante:.2f}"
-        salvar_estado(forcar=True)
-        return novo_restante < 1.0
-
-
 async def avaliar_e_atualizar_posicao(symbol: str, bid: float, pos: dict[str, Any], agora_mono: float, agora_ts: float | None = None) -> tuple[bool, float, str]:
-    now_ts = time.time() if agora_ts is None else agora_ts
     entry = float(pos["entry"])
     var_pct = (bid - entry) / max(entry, 1e-9)
     pico_pct = max(float(pos.get("pico_pct", 0.0)), var_pct)
@@ -1445,19 +1396,6 @@ async def avaliar_e_atualizar_posicao(symbol: str, bid: float, pos: dict[str, An
         if preco_trailing > float(pos.get("sl", 0.0)):
             pos["sl"] = preco_trailing
             pos["sl_pct_efetivo"] = (preco_trailing - entry) / entry
-
-    sl_inicial_pct = float(pos.get("sl_base_pct", pos.get("sl_pct", CFG.sl_atr_teto_pct)))
-    if (not pos.get("trailing_ativo")) and sl_inicial_pct >= CFG.parcial_stop_largo_gatilho_sl_pct and var_pct < 0.0:
-        parciais_feitas = set(pos.get("parciais_sl_feitas") or [])
-        for idx, (gatilho_pct, frac_venda) in enumerate(CFG.parcial_gatilhos_queda):
-            if idx in parciais_feitas:
-                continue
-            if abs(var_pct) >= gatilho_pct:
-                if _reavaliar_2_ticks(symbol, bid, pos, f"parcial_sl_{idx}", "QUEDA") == "CONFIRMADO_QUEDA":
-                    zerou = await _executar_saida_parcial_queda(symbol, pos, bid, str(pos.get("origem_preco", "WS_BOOK")), idx, gatilho_pct, frac_venda, now_ts)
-                    if zerou:
-                        return True, 0.0, "PARCIAL_ZEROU"
-                break
 
     ultimo_check_tp = float(pos.get("tp_tempo_ultimo_check_mono", 0.0) or 0.0)
     ciclo_tp = int(pos.get("tp_tempo_ultimo_ciclo", 0) or 0)
@@ -1492,18 +1430,17 @@ async def executar_fechamento_posicao(symbol: str, pos: dict[str, Any], bid: flo
     async with STATE.venda_lock:
         if symbol not in STATE.positions:
             return False
-        if motivo != "PARCIAL_ZEROU":
-            if pnl_usd > 0:
-                STATE.stats["win"] += 1
-            else:
-                STATE.stats["loss"] += 1
-            STATE.stats["banca"] = max(0.0, float(STATE.stats.get("banca", CFG.banca_inicial) or 0.0) + pnl_usd)
-            STATE.stats["lucro_liq"] = float(STATE.stats.get("lucro_liq", 0.0) or 0.0) + pnl_usd
-            param = reanalisar_e_registrar_trade(symbol, pos, bid, pnl_usd, motivo)
-            registrar_cooldown_venda(symbol, param.get("lockdown_seg", 900.0), param.get("tipo_cd", "LOCK"))
-            registrar_janela_recompra_30m(symbol, agora_ts)
-            STATE.stats["ultima_venda"] = f"{symbol} ({motivo}) ${pnl_usd:+.2f} @ {formatar_preco(bid)} [{origem_preco}]"
-            STATE.stats["ts_ultima_venda"] = agora_ts
+        if pnl_usd > 0:
+            STATE.stats["win"] += 1
+        else:
+            STATE.stats["loss"] += 1
+        STATE.stats["banca"] = max(0.0, float(STATE.stats.get("banca", CFG.banca_inicial) or 0.0) + pnl_usd)
+        STATE.stats["lucro_liq"] = float(STATE.stats.get("lucro_liq", 0.0) or 0.0) + pnl_usd
+        param = reanalisar_e_registrar_trade(symbol, pos, bid, pnl_usd, motivo)
+        registrar_cooldown_venda(symbol, param.get("lockdown_seg", 900.0), param.get("tipo_cd", "LOCK"))
+        registrar_janela_recompra_30m(symbol, agora_ts)
+        STATE.stats["ultima_venda"] = f"{symbol} ({motivo}) ${pnl_usd:+.2f} @ {formatar_preco(bid)} [{origem_preco}]"
+        STATE.stats["ts_ultima_venda"] = agora_ts
         STATE.positions.pop(symbol, None)
         encerrar_watcher(symbol)
         if not STATE.positions:
@@ -2058,7 +1995,6 @@ async def market_supervisor(exchange: Any, iniciar_tickers: bool = True) -> None
                         "vwap_entrada": vwap_atual,
                         "valor_inicial_usd": valor_usd,
                         "valor_usd": valor_usd,
-                        "parciais_sl_feitas": [],
                         "multiplicador_2x": CFG.multiplicador_investimento,
                         "amount": valor_usd / bid,
                         "sl_inicial": bid * (1.0 - sl_pct),
@@ -2258,7 +2194,7 @@ def montar_relatorio_telegram() -> str:
         f"📏 <b>Mão:</b> Fixa ${CFG.valor_trade_fixo_usd:.2f} (APENAS BYPASS) | <b>Perfis:</b> PREMIO/REPIQUE/PADRAO\n"
         f"⏱️ <b>TP Tempo:</b> 1ª {CFG.tp_tempo_min_seg / 60:.0f}m, depois cada {CFG.tp_tempo_reavaliacao_seg / 60:.0f}m (&gt;={CFG.taxa_binance_total * 100:.2f}%)\n"
         f"🚀 <b>Bypass:</b> VWAP &lt;={CFG.vwap_bypass_max_pct * 100:.1f}%\n"
-        f"🛡️ <b>SL Faixa:</b> -{CFG.sl_min_6h_pct * 100:.1f}% a -{CFG.sl_teto_premio_largo_pct * 100:.1f}% | <b>Parciais:</b> -1.2% / -2.2% (fluxo)\n"
+        f"🛡️ <b>SL:</b> ATR original (teto até -{CFG.sl_teto_premio_largo_pct * 100:.1f}%)\n"
         f"⚖️ <b>Embalo/Book/sRSI:</b> {_resumo_imbalance_watchers(4)}\n"
         f"✅ <b>Propícia:</b> {STATE.stats.get('moeda_propicia', 'Nenhuma no momento')}\n"
         f"🚧 <b>Bloqueio:</b> {STATE.stats.get('ultimo_bloqueio_compra', 'Nenhum')}\n"
