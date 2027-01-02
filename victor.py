@@ -44,7 +44,6 @@ TELEGRAM_BOT_URL = os.getenv("TELEGRAM_BOT_URL", "https://t.me/Sniperv13_bot").s
 ARQUIVO_ESTADO = os.getenv("ARQUIVO_ESTADO", "estado_bot.json")
 PASTA_REGISTROS = os.getenv("PASTA_REGISTROS", "dados_3d")
 ARQUIVO_DB_3D = os.getenv("ARQUIVO_DB_3D", os.path.join(PASTA_REGISTROS, "inteligencia_3d.db"))
-ARQUIVO_IA_ESTADO = os.getenv("ARQUIVO_IA_ESTADO", os.path.join(PASTA_REGISTROS, "ia_nucleo_leve.json"))
 INSTANCIA_ID = os.getenv("INSTANCIA_ID") or f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:4]}"
 
 JANELA_HISTORICO_3D_SEG = 3 * 86400.0
@@ -118,17 +117,18 @@ BYPASS_PREMIO_SWEEP_MULT = float(os.getenv("BYPASS_PREMIO_SWEEP_MULT", "2.9"))
 BYPASS_PREMIO_OB_MIN = float(os.getenv("BYPASS_PREMIO_OB_MIN", "0.55"))
 
 # Stop Loss por ATR estritamente entre -0.8% e -3.0%, subdividido por perfil
-SL_MIN_PCT = float(os.getenv("SL_MIN_PCT", "0.008"))
-SL_MAX_PCT = float(os.getenv("SL_MAX_PCT", "0.030"))
+SL_MIN_PCT = float(os.getenv("SL_MIN_PCT", "0.008"))          # -0.8% (piso absoluto)
+SL_MAX_PCT = float(os.getenv("SL_MAX_PCT", "0.030"))          # -3.0% (teto absoluto)
 SL_FOLGA_6H_DECIMAL = float(os.getenv("SL_FOLGA_6H_DECIMAL", "0.20"))
 SL_ATR_MULT = float(os.getenv("SL_ATR_MULT", "1.6"))
 
-SL_REPIQUE_PISO_PCT = float(os.getenv("SL_REPIQUE_PISO_PCT", "0.008"))
-SL_REPIQUE_TETO_PCT = float(os.getenv("SL_REPIQUE_TETO_PCT", "0.018"))
-SL_PADRAO_PISO_PCT = float(os.getenv("SL_PADRAO_PISO_PCT", "0.012"))
-SL_PADRAO_TETO_PCT = float(os.getenv("SL_PADRAO_TETO_PCT", "0.024"))
-SL_PREMIO_PISO_PCT = float(os.getenv("SL_PREMIO_PISO_PCT", "0.016"))
-SL_PREMIO_TETO_PCT = float(os.getenv("SL_PREMIO_TETO_PCT", "0.030"))
+# Subdivisão de SL por grupo/perfil (todos dentro de 0.008 .. 0.030)
+SL_REPIQUE_PISO_PCT = float(os.getenv("SL_REPIQUE_PISO_PCT", "0.008"))   # -0.8%
+SL_REPIQUE_TETO_PCT = float(os.getenv("SL_REPIQUE_TETO_PCT", "0.018"))   # -1.8%
+SL_PADRAO_PISO_PCT = float(os.getenv("SL_PADRAO_PISO_PCT", "0.012"))     # -1.2%
+SL_PADRAO_TETO_PCT = float(os.getenv("SL_PADRAO_TETO_PCT", "0.024"))     # -2.4%
+SL_PREMIO_PISO_PCT = float(os.getenv("SL_PREMIO_PISO_PCT", "0.016"))     # -1.6%
+SL_PREMIO_TETO_PCT = float(os.getenv("SL_PREMIO_TETO_PCT", "0.030"))     # -3.0%
 SL_PREMIO_MARGEM_EXTRA_PCT = float(os.getenv("SL_PREMIO_MARGEM_EXTRA_PCT", "0.003"))
 
 SL_EXPELIR_3H_MAX_PCT = float(os.getenv("SL_EXPELIR_3H_MAX_PCT", "0.065"))
@@ -136,10 +136,11 @@ SL_EXPELIR_RATIO_3H = float(os.getenv("SL_EXPELIR_RATIO_3H", "2.2"))
 TP_TEMPO_MIN_SEG = float(os.getenv("TP_TEMPO_MIN_SEG", "600.0"))
 TP_TEMPO_REAVALIACAO_SEG = float(os.getenv("TP_TEMPO_REAVALIACAO_SEG", "300.0"))
 
+# Saída parcial em stops mais largos (ajustada para caber no teto de -3.0%)
 PARCIAL_STOP_LARGO_GATILHO_SL_PCT = float(os.getenv("PARCIAL_STOP_LARGO_GATILHO_SL_PCT", "0.022"))
 PARCIAL_GATILHOS_QUEDA = (
-    (0.012, 0.35),
-    (0.021, 0.35),
+    (0.012, 0.35),  # Em -1.2% com confirmação de fluxo, vende 35% do restante
+    (0.021, 0.35),  # Em -2.1% com confirmação de fluxo, vende 35% do restante
 )
 
 FLUXO_QUEDA_IMB_MAX = float(os.getenv("FLUXO_QUEDA_IMB_MAX", "-0.12"))
@@ -147,6 +148,7 @@ FLUXO_QUEDA_OB_MAX = float(os.getenv("FLUXO_QUEDA_OB_MAX", "-0.10"))
 FLUXO_FORCA_IMB_MIN = float(os.getenv("FLUXO_FORCA_IMB_MIN", "0.10"))
 FLUXO_FORCA_OB_MIN = float(os.getenv("FLUXO_FORCA_OB_MIN", "0.10"))
 
+# Taxas Binance (0.075% compra + 0.075% venda = 0.15%)
 TAXA_BINANCE_COMPRA = float(os.getenv("TAXA_BINANCE_COMPRA", "0.00075"))
 TAXA_BINANCE_VENDA = float(os.getenv("TAXA_BINANCE_VENDA", "0.00075"))
 TAXA_BINANCE_TOTAL = TAXA_BINANCE_COMPRA + TAXA_BINANCE_VENDA
@@ -176,25 +178,10 @@ PESOS_NIVEIS_BOOK_10 = [
     0.06, 0.055, 0.05, 0.045, 0.04,
 ]
 
-# Trailing inteligente: gatilho por volatilidade (0.20% / 0.30% / 0.40%), recuos intactos
 TRAILING_ATIVACAO_FIXA = 0.0040
-TRAILING_GATILHO_BAIXA = float(os.getenv("TRAILING_GATILHO_BAIXA", "0.0020"))
-TRAILING_GATILHO_MEDIA = float(os.getenv("TRAILING_GATILHO_MEDIA", "0.0030"))
-TRAILING_GATILHO_ALTA = float(os.getenv("TRAILING_GATILHO_ALTA", "0.0040"))
-ATR_BAIXA_MAX_PCT = float(os.getenv("ATR_BAIXA_MAX_PCT", "0.0045"))
-ATR_ALTA_MIN_PCT = float(os.getenv("ATR_ALTA_MIN_PCT", "0.0095"))
 TRAILING_RECUO_BASE = float(os.getenv("TRAILING_RECUO_BASE", "0.0005"))
 
-# IA leve (3 funções: entrada, proteção, trailing) em 3 modos: SOMBRA -> LEITURA -> FORCA
-IA_MODO_INICIAL = os.getenv("IA_MODO_INICIAL", "SOMBRA").strip().upper()
-IA_AUTO_PROMOVER = os.getenv("IA_AUTO_PROMOVER", "1").strip() in ("1", "true", "sim", "yes")
-IA_MIN_AMOSTRAS_LEITURA = int(os.getenv("IA_MIN_AMOSTRAS_LEITURA", "35"))
-IA_MIN_AMOSTRAS_FORCA = int(os.getenv("IA_MIN_AMOSTRAS_FORCA", "90"))
-IA_MARGEM_ACC_LEITURA = float(os.getenv("IA_MARGEM_ACC_LEITURA", "0.03"))
-IA_MARGEM_ACC_FORCA = float(os.getenv("IA_MARGEM_ACC_FORCA", "0.06"))
-IA_FORCA_AJUSTE_MAO_MAX = float(os.getenv("IA_FORCA_AJUSTE_MAO_MAX", "0.10"))  # +/-10% dentro do saldo
-IA_RETREINO_A_CADA = int(os.getenv("IA_RETREINO_A_CADA", "5"))
-
+# Pausa Global (PR / Trava Global) em 4% (sem modo de recuperação)
 PERDA_GLOBAL_MAX_PCT = float(os.getenv("PERDA_GLOBAL_MAX_PCT", "0.04"))
 PAUSA_GLOBAL_24H_SEG = 86400.0
 RECOMPRA_JANELA_24H_SEG = float(os.getenv("RECOMPRA_JANELA_24H_SEG", "86400.0"))
@@ -245,7 +232,7 @@ stats = {
     "reconexoes_watchdog": 0,
     "alerta_watchdog": "OK",
     "erros_db": 0,
-    "status": "Simulador WS 12x$250 | Trail ATR 0.2-0.4% | IA Leve",
+    "status": "Simulador WS 12x$250 | SL -0.8%..-3.0% (Repique/Padrão/Prêmio)",
     "ultima_tier": "FIXO $250",
     "latencia": 0.0,
     "ram_pct": None,
@@ -279,71 +266,6 @@ _db_conn = None
 _telegram_app = None
 _chat_ids_conhecidos = set()
 _venda_lock = asyncio.Lock()
-
-# Estado da IA leve (estatística/incremental, não-LLM)
-ia_state = {
-    "engine": "NUMPY_SGD_ONLINE_LEVE",
-    "modo": IA_MODO_INICIAL if IA_MODO_INICIAL in ("SOMBRA", "LEITURA", "FORCA") else "SOMBRA",
-    "pronta_leitura": False,
-    "pronta_forca": False,
-    "versao": 1,
-    "amostras_treinadas": 0,
-    "avaliados_sombra": 0,
-    "acertos_sombra": 0,
-    "brier_acumulado": 0.0,
-    "janela_ultimos_resultados": [],  # lista de (pred_prob, y_real) até 50
-    "w_entrada": [0.0] * 8,
-    "b_entrada": 0.0,
-    "w_trail": [0.0] * 6,
-    "b_trail": 0.0,
-    "ultimo_motivo_modo": "Inicialização em modo SOMBRA (observação).",
-    "ultima_prob_entrada": 0.5,
-    "ultima_faixa_entrada": "COLETA",
-}
-
-
-def _garantir_pasta():
-    try:
-        os.makedirs(PASTA_REGISTROS, exist_ok=True)
-    except Exception:
-        pass
-
-
-def _escrever_json_atomico(caminho, payload):
-    tmp_path = f"{caminho}.tmp"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2, ensure_ascii=False)
-    os.replace(tmp_path, caminho)
-
-
-def carregar_ia_estado():
-    try:
-        if os.path.exists(ARQUIVO_IA_ESTADO):
-            with open(ARQUIVO_IA_ESTADO, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                for k, v in data.items():
-                    if k in ia_state:
-                        ia_state[k] = v
-                if len(ia_state.get("w_entrada") or []) != 8:
-                    ia_state["w_entrada"] = [0.0] * 8
-                if len(ia_state.get("w_trail") or []) != 6:
-                    ia_state["w_trail"] = [0.0] * 6
-    except Exception:
-        pass
-
-
-def salvar_ia_estado():
-    try:
-        _garantir_pasta()
-        _escrever_json_atomico(ARQUIVO_IA_ESTADO, ia_state)
-    except Exception:
-        pass
-
-
-def _sigmoid(x):
-    x = float(np.clip(x, -20.0, 20.0))
-    return 1.0 / (1.0 + np.exp(-x))
 
 
 def registrar_janela_recompra_24h(symbol, ts_venda=None):
@@ -480,6 +402,13 @@ def resumo_juros_compostos():
     }
 
 
+def _garantir_pasta():
+    try:
+        os.makedirs(PASTA_REGISTROS, exist_ok=True)
+    except Exception:
+        pass
+
+
 def obter_db():
     global _db_conn
     if _db_conn is not None:
@@ -521,8 +450,7 @@ def obter_db():
             tier TEXT NOT NULL, entry REAL NOT NULL, exit_price REAL NOT NULL,
             valor_usd REAL NOT NULL, pnl_usd REAL NOT NULL, pnl_pct REAL NOT NULL,
             pico_pct REAL NOT NULL, sl_usado_pct REAL NOT NULL, trail_ativacao_pct REAL NOT NULL,
-            trail_recuo_pct REAL NOT NULL, motivo_saida TEXT NOT NULL, rapido_stop INTEGER NOT NULL,
-            ia_modo TEXT NOT NULL DEFAULT 'SOMBRA', ia_prob_entrada REAL NOT NULL DEFAULT 0.5
+            trail_recuo_pct REAL NOT NULL, motivo_saida TEXT NOT NULL, rapido_stop INTEGER NOT NULL
         );
         """
     )
@@ -603,6 +531,13 @@ def limpar_todos_registros_3d():
     return c_per + c_dna + c_tr
 
 
+def _escrever_json_atomico(caminho, payload):
+    tmp_path = f"{caminho}.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2, ensure_ascii=False)
+    os.replace(tmp_path, caminho)
+
+
 def salvar_estado(forcar=False):
     global _ultimo_save_estado
     agora = time.monotonic()
@@ -617,24 +552,22 @@ def salvar_estado(forcar=False):
             "multiplicador_investimento": MULTIPLICADOR_INVESTIMENTO,
             "max_carteiras": MAX_POSICOES_SIMULTANEAS,
             "valor_trade_fixo_usd": VALOR_TRADE_FIXO_USD,
-            "trailing_inteligente": {
-                "gatilhos_atr_pct": {
-                    "BAIXA": TRAILING_GATILHO_BAIXA,
-                    "MEDIA": TRAILING_GATILHO_MEDIA,
-                    "ALTA": TRAILING_GATILHO_ALTA,
-                },
-                "recuos": "INTACTOS_ADAPTATIVOS",
+            "modo_tiers": "DESATIVADO_IGUAIS",
+            "modo_recuperacao": "DESATIVADO",
+            "sl_modo": "FAIXA_08_30_PERFIS",
+            "sl_atr_mult": SL_ATR_MULT,
+            "sl_min_pct": SL_MIN_PCT,
+            "sl_max_pct": SL_MAX_PCT,
+            "sl_perfis_pct": {
+                "REPIQUE": [SL_REPIQUE_PISO_PCT, SL_REPIQUE_TETO_PCT],
+                "PADRAO": [SL_PADRAO_PISO_PCT, SL_PADRAO_TETO_PCT],
+                "PREMIO": [SL_PREMIO_PISO_PCT, SL_PREMIO_TETO_PCT],
             },
-            "ia_nucleo_leve": {
-                "engine": ia_state["engine"],
-                "modo": ia_state["modo"],
-                "versao": ia_state["versao"],
-                "amostras_treinadas": ia_state["amostras_treinadas"],
-                "avaliados_sombra": ia_state["avaliados_sombra"],
-                "acertos_sombra": ia_state["acertos_sombra"],
-                "pronta_leitura": ia_state["pronta_leitura"],
-                "pronta_forca": ia_state["pronta_forca"],
-            },
+            "sl_expelir_3h_max_pct": SL_EXPELIR_3H_MAX_PCT,
+            "tp_tempo_min_seg": TP_TEMPO_MIN_SEG,
+            "tp_tempo_reavaliacao_seg": TP_TEMPO_REAVALIACAO_SEG,
+            "perda_global_max_pct": PERDA_GLOBAL_MAX_PCT,
+            "vwap_bypass_max_pct": VWAP_BYPASS_MAX_PCT,
             "atualizado_em": time.strftime("%Y-%m-%d %H:%M:%S"),
             "stats": stats,
             "recompra_janela_24h_seg": RECOMPRA_JANELA_24H_SEG,
@@ -814,166 +747,6 @@ def estimar_volatilidade_1h_3h_e_atr(symbol, preco_atual, ind):
     return float(max(0.0, var_1h_pct)), float(max(0.0, var_3h_pct)), float(max(0.0, atr_pct))
 
 
-def classificar_volatilidade_trailing(symbol, preco_ref, ind):
-    _, _, atr_pct = estimar_volatilidade_1h_3h_e_atr(symbol, preco_ref, ind)
-    if atr_pct <= ATR_BAIXA_MAX_PCT:
-        return "BAIXA", TRAILING_GATILHO_BAIXA, atr_pct
-    if atr_pct >= ATR_ALTA_MIN_PCT:
-        return "ALTA", TRAILING_GATILHO_ALTA, atr_pct
-    return "MEDIA", TRAILING_GATILHO_MEDIA, atr_pct
-
-
-def _ia_features_entrada(symbol, bid, md, ind, vwap_atual):
-    md, ind = md or {}, ind or {}
-    buy_v, sell_v = float(md.get("buy", 0.0)), float(md.get("sell", 0.0))
-    agressao = (buy_v / (buy_v + sell_v)) if (buy_v + sell_v) > 0 else 0.5
-    dist_vwap = ((bid - vwap_atual) / max(vwap_atual, 1e-9)) if vwap_atual > 0 else 0.0
-    _, _, atr_pct = estimar_volatilidade_1h_3h_e_atr(symbol, bid, ind)
-    return np.array([
-        float(np.clip(ind.get("imbalance", md.get("imbalance", 0.0)), -1.0, 1.0)),
-        float(np.clip(md.get("ob_pressao_top5", md.get("ob_pressao", 0.0)), -1.0, 1.0)),
-        float(np.clip((agressao - 0.5) * 4.0, -1.0, 1.0)),
-        float(np.clip(np.log1p(max(0.0, md.get("sweep", 0.0))) / 5.0, 0.0, 1.5)),
-        float(np.clip(ind.get("adx", 0.0) / 60.0, 0.0, 1.5)),
-        float(np.clip((ind.get("rsi", 50.0) - 50.0) / 50.0, -1.0, 1.0)),
-        float(np.clip(dist_vwap * 25.0, -2.0, 2.0)),
-        float(np.clip(atr_pct * 100.0, 0.0, 3.0)),
-    ], dtype=float)
-
-
-def ia_avaliar_entrada(symbol, bid, md, ind, vwap_atual):
-    x = _ia_features_entrada(symbol, bid, md, ind, vwap_atual)
-    w = np.asarray(ia_state["w_entrada"], dtype=float)
-    b = float(ia_state["b_entrada"])
-    prob = _sigmoid(float(np.dot(w, x) + b))
-    if int(ia_state["amostras_treinadas"]) < 15:
-        faixa = "COLETA"
-    elif prob >= 0.62:
-        faixa = "ALTA"
-    elif prob >= 0.48:
-        faixa = "MEDIA"
-    else:
-        faixa = "BAIXA"
-    ia_state["ultima_prob_entrada"] = prob
-    ia_state["ultima_faixa_entrada"] = faixa
-    return prob, faixa, x.tolist()
-
-
-def ia_avaliar_trailing_e_protecao(symbol, bid, pos):
-    snap = _snapshot_fluxo_tick(symbol, bid, pos)
-    ind = indicators_cache.get(symbol) or {}
-    srsi_delta = float(np.clip(ind.get("stoch_rsi_delta", 0.0) / 20.0, -1.0, 1.0))
-    pico_pct = float(pos.get("pico_pct", 0.0))
-    x = np.array([
-        float(np.clip(snap["imb"], -1.0, 1.0)),
-        float(np.clip(snap["ob_top5"], -1.0, 1.0)),
-        1.0 if snap["cvd"] > 0 else -1.0,
-        srsi_delta,
-        float(np.clip(pico_pct * 100.0, 0.0, 3.0)),
-        1.0 if pos.get("trailing_ativo") else 0.0,
-    ], dtype=float)
-    w = np.asarray(ia_state["w_trail"], dtype=float)
-    b = float(ia_state["b_trail"])
-    p_cont = _sigmoid(float(np.dot(w, x) + b))
-    return p_cont, (1.0 - p_cont)
-
-
-def _atualizar_prontidao_e_modo_ia():
-    tot_trades = int(stats.get("win", 0)) + int(stats.get("loss", 0))
-    base_wr = (int(stats.get("win", 0)) / tot_trades) if tot_trades > 0 else 0.5
-    av = int(ia_state["avaliados_sombra"])
-    acc = (int(ia_state["acertos_sombra"]) / av) if av > 0 else 0.5
-    brier_med = (float(ia_state["brier_acumulado"]) / av) if av > 0 else 0.25
-
-    pronta_leitura = (
-        av >= IA_MIN_AMOSTRAS_LEITURA
-        and acc >= (base_wr + IA_MARGEM_ACC_LEITURA)
-        and brier_med <= 0.26
-    )
-    pronta_forca = (
-        av >= IA_MIN_AMOSTRAS_FORCA
-        and acc >= (base_wr + IA_MARGEM_ACC_FORCA)
-        and brier_med <= 0.23
-    )
-    ia_state["pronta_leitura"] = pronta_leitura
-    ia_state["pronta_forca"] = pronta_forca
-
-    if not IA_AUTO_PROMOVER:
-        return
-
-    modo_atual = ia_state["modo"]
-    if modo_atual == "FORCA" and av >= 20 and acc < (base_wr - 0.02):
-        ia_state["modo"] = "LEITURA"
-        ia_state["ultimo_motivo_modo"] = "Regressão detectada -> rebaixada para LEITURA."
-    elif modo_atual == "LEITURA" and pronta_forca:
-        ia_state["modo"] = "FORCA"
-        ia_state["ultimo_motivo_modo"] = f"Promovida para FORCA (acc {acc*100:.1f}% vs base {base_wr*100:.1f}%)."
-    elif modo_atual == "SOMBRA" and pronta_leitura:
-        ia_state["modo"] = "LEITURA"
-        ia_state["ultimo_motivo_modo"] = f"Promovida para LEITURA (acc {acc*100:.1f}% vs base {base_wr*100:.1f}%)."
-
-
-def ia_aprender_no_fechamento(pos, pnl_usd):
-    feat = pos.get("ia_feat_entrada")
-    if not feat or len(feat) != 8:
-        return
-    x = np.asarray(feat, dtype=float)
-    y = 1.0 if float(pnl_usd) > 0.0 else 0.0
-
-    w_prev = np.asarray(ia_state["w_entrada"], dtype=float)
-    b_prev = float(ia_state["b_entrada"])
-    pred = _sigmoid(float(np.dot(w_prev, x) + b_prev))
-
-    acertou = (pred >= 0.5 and y == 1.0) or (pred < 0.5 and y == 0.0)
-    ia_state["avaliados_sombra"] = int(ia_state["avaliados_sombra"]) + 1
-    if acertou:
-        ia_state["acertos_sombra"] = int(ia_state["acertos_sombra"]) + 1
-    ia_state["brier_acumulado"] = float(ia_state["brier_acumulado"]) + ((pred - y) ** 2)
-
-    jan = list(ia_state.get("janela_ultimos_resultados") or [])
-    jan.append([round(pred, 4), int(y)])
-    if len(jan) > 50:
-        jan = jan[-50:]
-    ia_state["janela_ultimos_resultados"] = jan
-
-    # Passo SGD incremental leve com L2
-    lr = 0.03
-    l2 = 0.001
-    erro = pred - y
-    w_novo = w_prev - lr * (erro * x + l2 * w_prev)
-    b_novo = b_prev - lr * erro
-
-    ia_state["w_entrada"] = [float(v) for v in w_novo]
-    ia_state["b_entrada"] = float(b_novo)
-    ia_state["amostras_treinadas"] = int(ia_state["amostras_treinadas"]) + 1
-
-    # Cabeça 3 (trailing): aprende se houve pico útil (>= 0.20%)
-    y_trail = 1.0 if float(pos.get("pico_pct", 0.0)) >= TRAILING_GATILHO_BAIXA else 0.0
-    w_t = np.asarray(ia_state["w_trail"], dtype=float)
-    b_t = float(ia_state["b_trail"])
-    p_t = _sigmoid(float(np.dot(w_t, x[:6]) + b_t))
-    err_t = p_t - y_trail
-    ia_state["w_trail"] = [float(v) for v in (w_t - 0.02 * (err_t * x[:6] + 0.001 * w_t))]
-    ia_state["b_trail"] = float(b_t - 0.02 * err_t)
-
-    _atualizar_prontidao_e_modo_ia()
-
-    if int(ia_state["amostras_treinadas"]) % max(1, IA_RETREINO_A_CADA) == 0:
-        ia_state["versao"] = int(ia_state["versao"]) + 1
-        salvar_ia_estado()
-
-
-def resumo_ia_telegram():
-    av = max(1, int(ia_state["avaliados_sombra"]))
-    acc = (int(ia_state["acertos_sombra"]) / av * 100.0) if ia_state["avaliados_sombra"] > 0 else 0.0
-    brier = (float(ia_state["brier_acumulado"]) / av) if ia_state["avaliados_sombra"] > 0 else 0.25
-    pronta = "FORCA" if ia_state["pronta_forca"] else ("LEITURA" if ia_state["pronta_leitura"] else "NAO")
-    return (
-        f"🧠 <b>IA Estatística/Online (não-LLM):</b> modo <b>{ia_state['modo']}</b> | v{ia_state['versao']} | "
-        f"amostras={ia_state['amostras_treinadas']} | acc={acc:.1f}% | brier={brier:.3f} | pronta={pronta}"
-    )
-
-
 def registrar_imbalance_historico(symbol, imb_val):
     lista = _imbalance_hist.setdefault(symbol, [])
     lista.append(float(np.clip(imb_val, -1.0, 1.0)))
@@ -1095,7 +868,11 @@ def avaliar_bypass_perfis(md, ind=None, symbol=None, preco_atual=0.0, vwap_atual
             )
         )
     )
-    return {"REPIQUE": bypass_repique, "PADRAO": bypass_padrao, "PREMIO": bypass_premio}
+    return {
+        "REPIQUE": bypass_repique,
+        "PADRAO": bypass_padrao,
+        "PREMIO": bypass_premio,
+    }
 
 
 def _bypass_explosao_ativo(md, ind=None, symbol=None, preco_atual=0.0, vwap_atual=0.0):
@@ -1113,6 +890,14 @@ def classificar_perfil_entrada(symbol, md, ind, motivo_timing, preco_atual, vwap
 
 
 def calcular_sl_atr_e_filtro_3h(symbol, preco_compra, ind, perfil="PADRAO", bypass_ok=False):
+    """
+    Calcula o Stop Loss (%) dentro da faixa global [-0.8%, -3.0%],
+    subdividido por grupo/perfil:
+      - REPIQUE: -0.8% a -1.8%
+      - PADRAO:  -1.2% a -2.4%
+      - PREMIO:  -1.6% a -3.0%
+    (Filtro de bloqueio de 3h desativado.)
+    """
     entry = max(float(preco_compra or 0.0), 1e-9)
     seed_3h = _ohlcv_1h_3h_cache.get(symbol) or {}
     seed_5m = _ohlcv_5m_binance_cache.get(symbol) or {}
@@ -1150,18 +935,17 @@ def calcular_sl_atr_e_filtro_3h(symbol, preco_compra, ind, perfil="PADRAO", bypa
         sl_calc = sl_base_pct * (1.05 if bypass_ok else 1.0)
         sl_pct = float(np.clip(sl_calc, piso_grupo, teto_grupo))
 
+    # Garantia absoluta: nunca fora de [-0.8%, -3.0%]
     sl_pct = float(np.clip(sl_pct, SL_MIN_PCT, SL_MAX_PCT))
-    min_3h = float(seed_3h.get("min_3h", 0.0) or 0.0)
-    vol_3h_pct = max(vol_3h_est, (entry - min_3h) / entry) if (min_3h > 0.0 and min_3h < entry) else vol_3h_est
 
-    if bypass_ok and perfil_norm in ("PADRAO", "PREMIO"):
-        expelir_sl = vol_3h_pct >= max(SL_EXPELIR_3H_MAX_PCT, teto_grupo * 2.2)
+    min_3h = float(seed_3h.get("min_3h", 0.0) or 0.0)
+    if min_3h > 0.0 and min_3h < entry:
+        vol_3h_pct = max(vol_3h_est, (entry - min_3h) / entry)
     else:
-        expelir_sl = (
-            vol_3h_pct >= SL_EXPELIR_3H_MAX_PCT
-            or (vol_3h_pct > (sl_pct * SL_EXPELIR_RATIO_3H) and vol_3h_pct > SL_MAX_PCT)
-        )
-    return sl_pct, float(vol_3h_pct), bool(expelir_sl)
+        vol_3h_pct = vol_3h_est
+
+    expelir_sl = False
+    return sl_pct, float(vol_3h_pct), expelir_sl
 
 
 def analisar_incerteza_book(symbol, md, bids=None, asks=None):
@@ -1205,21 +989,24 @@ def analisar_incerteza_book(symbol, md, bids=None, asks=None):
     if parede_anomala:
         nivel_incerteza += 0.25
         motivos.append("PAREDE_BOOK")
-    return {"incerteza": float(np.clip(nivel_incerteza, 0.0, 1.0)), "motivos": motivos}
+
+    return {
+        "incerteza": float(np.clip(nivel_incerteza, 0.0, 1.0)),
+        "motivos": motivos,
+    }
 
 
 def resumo_trailing_posicoes():
     ativos = []
     for sym, pos in positions.items():
         pico = float((pos or {}).get("pico_pct", 0.0)) * 100.0
-        gat = float((pos or {}).get("trail_ativacao_pct", TRAILING_ATIVACAO_FIXA)) * 100.0
-        reg = str((pos or {}).get("vol_regime_trailing", "M"))[:1]
         if (pos or {}).get("trailing_ativo"):
-            ativos.append((pico, f"{sym} +{pico:.2f}%({reg}/{gat:.2f}%)"))
+            ativos.append((pico, f"{sym} +{pico:.2f}%"))
     ativos.sort(key=lambda x: x[0], reverse=True)
     if not ativos:
         return "0 armados"
-    return f"{len(ativos)} armados (" + ", ".join(txt for _, txt in ativos[:3]) + ")"
+    exemplos = ", ".join(txt for _, txt in ativos[:3])
+    return f"{len(ativos)} armados ({exemplos})"
 
 
 def analista_timing_entrada(symbol, bid, md, ind, vwap_atual, agora_mono):
@@ -1327,9 +1114,19 @@ def registrar_dna_watcher_5m(symbol, preco, ind, md, agora_ts=None):
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
             (
-                symbol, now, bloco_ant, preco_ini, preco_f, var_5m_pct,
-                min_var_5m, max_var_5m, atr_pct, atr_1h_pct, atr_equiparado_pct,
-                var_1h_pct, float(md_d.get("ob_pressao_top5", md_d.get("ob_pressao", 0.0))),
+                symbol,
+                now,
+                bloco_ant,
+                preco_ini,
+                preco_f,
+                var_5m_pct,
+                min_var_5m,
+                max_var_5m,
+                atr_pct,
+                atr_1h_pct,
+                atr_equiparado_pct,
+                var_1h_pct,
+                float(md_d.get("ob_pressao_top5", md_d.get("ob_pressao", 0.0))),
                 float(md_d.get("sweep", 0.0)),
             ),
         )
@@ -1365,10 +1162,21 @@ def registrar_periodo_moeda(symbol, preco, ind, md, agora_ts=None):
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
             (
-                symbol, now, periodo_idx, estado_ciclo, preco_f, var_periodo_pct,
-                var_1h_pct, var_3h_pct, atr_pct, float(md_d.get("ob_pressao_top5", ob_10n)),
-                ob_10n, float(md_d.get("sweep", 0.0)), float(ind_d.get("adx", 0.0)),
-                float(ind_d.get("ema7", preco_f)), float(md_d.get("vwap", preco_f)),
+                symbol,
+                now,
+                periodo_idx,
+                estado_ciclo,
+                preco_f,
+                var_periodo_pct,
+                var_1h_pct,
+                var_3h_pct,
+                atr_pct,
+                float(md_d.get("ob_pressao_top5", ob_10n)),
+                ob_10n,
+                float(md_d.get("sweep", 0.0)),
+                float(ind_d.get("adx", 0.0)),
+                float(ind_d.get("ema7", preco_f)),
+                float(md_d.get("vwap", preco_f)),
             ),
         )
         conn.commit()
@@ -1392,7 +1200,12 @@ def resumo_mercado_geral():
         recomendacao = "FAVORÁVEL PARA RETOMAR (BTC e altcoins recuperando)"
     else:
         recomendacao = "CAUTELA / MEIO TERMO (você pode retomar ou adiar +24h)"
-    return {"btc_pct": btc_pct, "media_alts": media_alts, "em_queda_alts": em_queda_alts, "recomendacao": recomendacao}
+    return {
+        "btc_pct": btc_pct,
+        "media_alts": media_alts,
+        "em_queda_alts": em_queda_alts,
+        "recomendacao": recomendacao,
+    }
 
 
 def calcular_lockdown_e_expulsao_3d(symbol, pnl_usd, var_pct):
@@ -1423,7 +1236,9 @@ def calcular_lockdown_e_expulsao_3d(symbol, pnl_usd, var_pct):
     )
     if expulsa_3d:
         return JANELA_HISTORICO_3D_SEG, "EXPULSA_3D"
-    return (900.0, "LUCRO_LOCK") if pnl_usd > 0 else (900.0, "SL_LOCK")
+    if pnl_usd > 0:
+        return 900.0, "LUCRO_LOCK"
+    return 900.0, "SL_LOCK"
 
 
 def reanalisar_e_registrar_trade(symbol, pos, bid_saida, pnl_usd, motivo):
@@ -1439,17 +1254,24 @@ def reanalisar_e_registrar_trade(symbol, pos, bid_saida, pnl_usd, motivo):
             INSERT INTO trades_moeda (
                 symbol, ts, tier, entry, exit_price, valor_usd, pnl_usd, pnl_pct,
                 pico_pct, sl_usado_pct, trail_ativacao_pct, trail_recuo_pct,
-                motivo_saida, rapido_stop, ia_modo, ia_prob_entrada
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                motivo_saida, rapido_stop
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
             (
-                symbol, now, str(pos.get("perfil", "PADRAO")), entry, float(bid_saida),
-                float(pos.get("valor_usd", VALOR_TRADE_FIXO_USD)), float(pnl_usd), float(var_pct),
-                pico_pct, float(pos.get("sl_pct", SL_MAX_PCT)),
-                float(pos.get("trail_ativacao_pct", TRAILING_ATIVACAO_FIXA)),
+                symbol,
+                now,
+                str(pos.get("perfil", "PADRAO")),
+                entry,
+                float(bid_saida),
+                float(pos.get("valor_usd", VALOR_TRADE_FIXO_USD)),
+                float(pnl_usd),
+                float(var_pct),
+                pico_pct,
+                float(pos.get("sl_pct", SL_MAX_PCT)),
+                TRAILING_ATIVACAO_FIXA,
                 float(pos.get("recuo_trailing_pct", TRAILING_RECUO_BASE)),
-                motivo, rapido_stop, str(pos.get("ia_modo_entrada", ia_state["modo"])),
-                float(pos.get("ia_prob_entrada", 0.5)),
+                motivo,
+                rapido_stop,
             ),
         )
         conn.commit()
@@ -1478,8 +1300,14 @@ def encerrar_watcher(symbol):
     if task and not task.done():
         task.cancel()
     for d in (
-        market_data, price_history, indicators_cache, _timing_estado,
-        _ultimo_minuto_registrado, _ultimo_preco_periodo, _ultimo_bloco_5m_dna, _bloco_5m_estado,
+        market_data,
+        price_history,
+        indicators_cache,
+        _timing_estado,
+        _ultimo_minuto_registrado,
+        _ultimo_preco_periodo,
+        _ultimo_bloco_5m_dna,
+        _bloco_5m_estado,
     ):
         d.pop(symbol, None)
 
@@ -1579,10 +1407,12 @@ async def _enviar_pergunta_retorno_24h(agora_ts):
     n_perg = int(stats.get("perguntas_retorno_enviadas", 0)) + 1
     stats["perguntas_retorno_enviadas"] = n_perg
     teclado = InlineKeyboardMarkup(
-        [[
-            InlineKeyboardButton("✅ Sim, retornar", callback_data="retornar_sim"),
-            InlineKeyboardButton("⏳ Não, +24h parado", callback_data="retornar_nao"),
-        ]]
+        [
+            [
+                InlineKeyboardButton("✅ Sim, retornar", callback_data="retornar_sim"),
+                InlineKeyboardButton("⏳ Não, +24h parado", callback_data="retornar_nao"),
+            ]
+        ]
     )
     msg = (
         f"⏰ <b>PAUSA DE 24H CONCLUÍDA (Dia {n_perg}/{MAX_PERGUNTAS_RETORNO_DIAS})</b>\n"
@@ -1623,14 +1453,20 @@ async def atualizar_e_verificar_trava_global(agora_mono=None, agora_ts=None):
         stats["perguntas_retorno_enviadas"] = 0
         stats["pausa_ate_ts"] = now_ts + PAUSA_GLOBAL_24H_SEG
         perda_usd = pico_ref - patrimonio
-        motivo = f"TRAVA GLOBAL {PERDA_GLOBAL_MAX_PCT*100:.0f}% ATIVADA! Queda {queda_global_pct*100:.2f}% (-${perda_usd:.2f})."
+        motivo = (
+            f"TRAVA GLOBAL {PERDA_GLOBAL_MAX_PCT*100:.0f}% ATIVADA! "
+            f"Queda de {queda_global_pct*100:.2f}% (-${perda_usd:.2f}). "
+            f"Posições abertas seguem até o fim; novas compras pausadas por 24h."
+        )
         stats["motivo_trava"] = motivo
         stats["status"] = motivo
         salvar_estado(forcar=True)
         await enviar_alerta_telegram(
             f"🛑 <b>TRAVA GLOBAL DE {PERDA_GLOBAL_MAX_PCT*100:.0f}% ACIONADA</b>\n"
             f"📉 Queda global: <b>-{queda_global_pct*100:.2f}%</b> (-${perda_usd:.2f})\n"
-            f"💼 Patrimônio: ${patrimonio:,.2f} (Pico ref.: ${pico_ref:,.2f})"
+            f"💼 Patrimônio: ${patrimonio:,.2f} (Pico ref.: ${pico_ref:,.2f})\n"
+            f"📂 Carteiras abertas ({len(positions)}): continuam até SL/trailing.\n"
+            f"⏸️ Novas compras bloqueadas por <b>24 horas</b> (até {MAX_PERGUNTAS_RETORNO_DIAS} perguntas diárias)."
         )
 
     if stats.get("pausa_compras_24h") and not stats.get("operacoes_finalizadas_7d"):
@@ -1643,6 +1479,11 @@ async def atualizar_e_verificar_trava_global(agora_mono=None, agora_ts=None):
                 stats["motivo_trava"] = "OPERAÇÕES FINALIZADAS APÓS 7 DIAS SEM AUTORIZAÇÃO."
                 stats["status"] = stats["motivo_trava"]
                 salvar_estado(forcar=True)
+                await enviar_alerta_telegram(
+                    "🔒 <b>OPERAÇÕES FINALIZADAS</b>\n"
+                    "Após <b>7 dias</b> de perguntas diárias sem autorização de retorno, "
+                    "as operações foram encerradas. Envie <code>/start</code> ou <code>/retornar</code> para reativar."
+                )
             else:
                 stats["aguardando_confirmacao_retorno"] = True
                 if (now_ts - float(stats.get("ultima_pergunta_retorno_ts", 0.0) or 0.0)) >= 3600.0:
@@ -1709,9 +1550,15 @@ def validar_sinal_entrada(symbol, md, ind, preco_atual, vwap_atual, tem_outras_o
 
     adx_di_ok = adx >= ADX_MINIMO and (p_di - m_di) >= DI_SPREAD_MIN_NORMAL
     return bool(
-        vwap_ok and ema7_ok and ema21_ok and adx_di_ok
-        and sweep >= SWEEP_THRESHOLD and rsi_ok and stoch < 80.0
-        and ob_top5 >= OB_PRESSAO_ALTA_MIN * 0.85 and ob_pressao >= OB_PRESSAO_ALTA_MIN * 0.5
+        vwap_ok
+        and ema7_ok
+        and ema21_ok
+        and adx_di_ok
+        and sweep >= SWEEP_THRESHOLD
+        and rsi_ok
+        and stoch < 80.0
+        and ob_top5 >= OB_PRESSAO_ALTA_MIN * 0.85
+        and ob_pressao >= OB_PRESSAO_ALTA_MIN * 0.5
     )
 
 
@@ -1798,15 +1645,30 @@ def get_indicators(d, md=None, symbol=None):
     stoch_rsi_k, stoch_rsi_d, stoch_rsi_delta, stoch_rsi_diag = calcular_stoch_rsi_reativo(symbol or "", float(rsi))
 
     return {
-        "rsi": float(rsi), "stoch_rsi_k": float(stoch_rsi_k), "stoch_rsi_d": float(stoch_rsi_d),
-        "stoch_rsi_delta": float(stoch_rsi_delta), "stoch_rsi_diag": stoch_rsi_diag,
-        "adx": float(adx_s[-1]), "p_di": float(p_di_s[-1]), "m_di": float(m_di_s[-1]),
-        "stoch": float(stoch), "atr": float(atr_s[-1]), "ema7": ema7_atual, "ema21": ema21_atual,
-        "ema7_slope_pct": float(ema7_slope_pct), "ema7_inclinada": ema7_slope_pct >= EMA7_SLOPE_MIN_PCT,
-        "ema21_slope_pct": float(ema21_slope_pct), "ema21_inclinada": ema21_slope_pct >= EMA21_SLOPE_MIN_PCT,
-        "bb_media": bb_media, "bb_upper": bb_upper, "bb_lower": bb_lower,
-        "bb_largura_pct": bb_largura_pct, "bb_acima_sup": bb_acima_sup, "imbalance": imbalance,
-        "taxa_trade_pct": TAXA_BINANCE_COMPRA, "taxa_trade_roundtrip_pct": TAXA_BINANCE_TOTAL,
+        "rsi": float(rsi),
+        "stoch_rsi_k": float(stoch_rsi_k),
+        "stoch_rsi_d": float(stoch_rsi_d),
+        "stoch_rsi_delta": float(stoch_rsi_delta),
+        "stoch_rsi_diag": stoch_rsi_diag,
+        "adx": float(adx_s[-1]),
+        "p_di": float(p_di_s[-1]),
+        "m_di": float(m_di_s[-1]),
+        "stoch": float(stoch),
+        "atr": float(atr_s[-1]),
+        "ema7": ema7_atual,
+        "ema21": ema21_atual,
+        "ema7_slope_pct": float(ema7_slope_pct),
+        "ema7_inclinada": ema7_slope_pct >= EMA7_SLOPE_MIN_PCT,
+        "ema21_slope_pct": float(ema21_slope_pct),
+        "ema21_inclinada": ema21_slope_pct >= EMA21_SLOPE_MIN_PCT,
+        "bb_media": bb_media,
+        "bb_upper": bb_upper,
+        "bb_lower": bb_lower,
+        "bb_largura_pct": bb_largura_pct,
+        "bb_acima_sup": bb_acima_sup,
+        "imbalance": imbalance,
+        "taxa_trade_pct": TAXA_BINANCE_COMPRA,
+        "taxa_trade_roundtrip_pct": TAXA_BINANCE_TOTAL,
     }
 
 
@@ -1883,8 +1745,20 @@ async def _stream_orderbook(exchange, symbol):
                 prev_pressao = float(md.get("ob_pressao", ob_pressao))
                 prev_top5 = float(md.get("ob_pressao_top5", ob_pressao_top5))
                 md["ob_vol_bids"], md["ob_vol_asks"] = vol_bids_n, vol_asks_n
-                md["ob_pressao"] = float(np.clip((BOOK_BALANCE_DECAIMENTO * prev_pressao) + ((1.0 - BOOK_BALANCE_DECAIMENTO) * ob_pressao), -1.0, 1.0))
-                md["ob_pressao_top5"] = float(np.clip((BOOK_BALANCE_DECAIMENTO * prev_top5) + ((1.0 - BOOK_BALANCE_DECAIMENTO) * ob_pressao_top5), -1.0, 1.0))
+                md["ob_pressao"] = float(
+                    np.clip(
+                        (BOOK_BALANCE_DECAIMENTO * prev_pressao) + ((1.0 - BOOK_BALANCE_DECAIMENTO) * ob_pressao),
+                        -1.0,
+                        1.0,
+                    )
+                )
+                md["ob_pressao_top5"] = float(
+                    np.clip(
+                        (BOOK_BALANCE_DECAIMENTO * prev_top5) + ((1.0 - BOOK_BALANCE_DECAIMENTO) * ob_pressao_top5),
+                        -1.0,
+                        1.0,
+                    )
+                )
                 md["book_niveis"] = niveis_lidos
                 md["spread_pct"] = spread_pct
                 md["ultimo_tick_mono"] = agora_mono
@@ -1915,11 +1789,24 @@ async def _stream_orderbook(exchange, symbol):
 
 async def start_watcher(exchange, symbol):
     market_data[symbol] = {
-        "symbol": symbol, "pv_sum": 0.0, "vol_sum": 0.0, "vwap": 0.0, "vwap_seeded": False,
-        "buy": 0.0, "sell": 0.0, "sweep": 0.0, "imbalance": 0.0,
-        "ob_vol_bids": 0.0, "ob_vol_asks": 0.0, "ob_pressao": 0.0, "ob_pressao_top5": 0.0,
-        "book_niveis": BOOK_DEPTH_WS, "book_incerteza": 0.0, "book_alertas": [],
-        "spread_pct": 0.0, "ultimo_tick_mono": time.monotonic(),
+        "symbol": symbol,
+        "pv_sum": 0.0,
+        "vol_sum": 0.0,
+        "vwap": 0.0,
+        "vwap_seeded": False,
+        "buy": 0.0,
+        "sell": 0.0,
+        "sweep": 0.0,
+        "imbalance": 0.0,
+        "ob_vol_bids": 0.0,
+        "ob_vol_asks": 0.0,
+        "ob_pressao": 0.0,
+        "ob_pressao_top5": 0.0,
+        "book_niveis": BOOK_DEPTH_WS,
+        "book_incerteza": 0.0,
+        "book_alertas": [],
+        "spread_pct": 0.0,
+        "ultimo_tick_mono": time.monotonic(),
     }
     price_history[symbol] = {"high": [], "low": [], "close": [], "ema7": [], "ema21": []}
     asyncio.create_task(semear_vwap_binance(exchange, symbol))
@@ -1938,7 +1825,11 @@ async def start_watcher(exchange, symbol):
 def _filtrar_tickers_usdt(tickers):
     if not isinstance(tickers, dict):
         return {}
-    return {s: tk for s, tk in tickers.items() if isinstance(s, str) and s.endswith("/USDT") and isinstance(tk, dict)}
+    return {
+        s: tk
+        for s, tk in tickers.items()
+        if isinstance(s, str) and s.endswith("/USDT") and isinstance(tk, dict)
+    }
 
 
 async def stream_tickers_ws(exchange):
@@ -1984,7 +1875,8 @@ def _calcular_recuo_trailing_adaptativo(pico_pct):
 def _snapshot_fluxo_tick(symbol, bid, pos):
     md = market_data.get(symbol) or {}
     ind = indicators_cache.get(symbol) or {}
-    buy_v, sell_v = float(md.get("buy", 0.0)), float(md.get("sell", 0.0))
+    buy_v = float(md.get("buy", 0.0))
+    sell_v = float(md.get("sell", 0.0))
     cvd = buy_v - sell_v
     imb = float(ind.get("imbalance", md.get("imbalance", 0.0)))
     ob_top5 = float(md.get("ob_pressao_top5", md.get("ob_pressao", 0.0)))
@@ -1992,9 +1884,26 @@ def _snapshot_fluxo_tick(symbol, bid, pos):
     prev_bid = float(pos.get("ultimo_bid_eval", bid) or bid)
     delta_bid = bid - prev_bid
     pos["ultimo_bid_eval"] = bid
-    queda_forte = imb <= FLUXO_QUEDA_IMB_MAX and ob_top5 <= FLUXO_QUEDA_OB_MAX and cvd <= 0.0 and delta_bid <= 0.0
-    forca_alta = imb >= FLUXO_FORCA_IMB_MIN and ob_top5 >= FLUXO_FORCA_OB_MIN and cvd > 0.0 and delta_bid >= 0.0
-    return {"queda_forte": queda_forte, "forca_alta": forca_alta, "imb": imb, "ob_top5": ob_top5, "cvd": cvd, "sweep": sweep}
+    queda_forte = (
+        imb <= FLUXO_QUEDA_IMB_MAX
+        and ob_top5 <= FLUXO_QUEDA_OB_MAX
+        and cvd <= 0.0
+        and delta_bid <= 0.0
+    )
+    forca_alta = (
+        imb >= FLUXO_FORCA_IMB_MIN
+        and ob_top5 >= FLUXO_FORCA_OB_MIN
+        and cvd > 0.0
+        and delta_bid >= 0.0
+    )
+    return {
+        "queda_forte": queda_forte,
+        "forca_alta": forca_alta,
+        "imb": imb,
+        "ob_top5": ob_top5,
+        "cvd": cvd,
+        "sweep": sweep,
+    }
 
 
 def _reavaliar_2_ticks(symbol, bid, pos, chave_estado, modo_alvo):
@@ -2003,12 +1912,23 @@ def _reavaliar_2_ticks(symbol, bid, pos, chave_estado, modo_alvo):
     if not isinstance(pend, dict):
         pos[chave_estado] = {"tick1_queda": snap["queda_forte"], "tick1_forca": snap["forca_alta"], "ts": time.monotonic()}
         return "AGUARDANDO_TICK2"
+
     t1_queda = bool(pend.get("tick1_queda", False))
     t1_forca = bool(pend.get("tick1_forca", False))
     pos.pop(chave_estado, None)
+
     if modo_alvo == "QUEDA":
-        return "CONFIRMADO_QUEDA" if (t1_queda and snap["queda_forte"]) else ("CONFIRMADO_FORCA" if (t1_forca or snap["forca_alta"]) else "INCERTO")
-    return "CONFIRMADO_FORCA" if (t1_forca and snap["forca_alta"]) else ("CONFIRMADO_QUEDA" if (t1_queda or snap["queda_forte"]) else "INCERTO")
+        if t1_queda and snap["queda_forte"]:
+            return "CONFIRMADO_QUEDA"
+        if t1_forca or snap["forca_alta"]:
+            return "CONFIRMADO_FORCA"
+        return "INCERTO"
+
+    if t1_forca and snap["forca_alta"]:
+        return "CONFIRMADO_FORCA"
+    if t1_queda or snap["queda_forte"]:
+        return "CONFIRMADO_QUEDA"
+    return "INCERTO"
 
 
 async def _executar_saida_parcial_queda(symbol, pos, bid, origem_preco, idx_gatilho, gatilho_pct, frac_venda, agora_ts):
@@ -2019,6 +1939,8 @@ async def _executar_saida_parcial_queda(symbol, pos, bid, origem_preco, idx_gati
         if idx_gatilho in parciais_feitas:
             return False
         valor_restante = float(pos.get("valor_usd", 0.0) or 0.0)
+        if valor_restante <= 0.0:
+            return False
         valor_venda = valor_restante * float(frac_venda)
         if valor_venda <= 0.0:
             return False
@@ -2029,14 +1951,22 @@ async def _executar_saida_parcial_queda(symbol, pos, bid, origem_preco, idx_gati
         pos["amount"] = novo_restante / max(bid, 1e-9)
         parciais_feitas.add(idx_gatilho)
         pos["parciais_sl_feitas"] = sorted(parciais_feitas)
+
         stats["banca"] = max(0.0, float(stats.get("banca", BANCA_INICIAL) or 0.0) + pnl_parte)
         stats["lucro_liq"] = float(stats.get("lucro_liq", 0.0) or 0.0) + pnl_parte
         if pnl_parte < 0:
             stats["loss"] += 1
         motivo_parcial = f"PARCIAL_SL_{idx_gatilho + 1}_-{gatilho_pct*100:.1f}%"
         reanalisar_e_registrar_trade(symbol, {**pos, "valor_usd": valor_venda}, bid, pnl_parte, motivo_parcial)
-        stats["ultima_venda"] = f"{symbol} ({motivo_parcial} {frac_venda*100:.0f}%) ${pnl_parte:+.2f} @ {formatar_preco(bid)} [{origem_preco}]"
+        stats["ultima_venda"] = (
+            f"{symbol} ({motivo_parcial} {frac_venda*100:.0f}%) "
+            f"${pnl_parte:+.2f} @ {formatar_preco(bid)} [{origem_preco}]"
+        )
         stats["ts_ultima_venda"] = agora_ts
+        stats["status"] = (
+            f"[SIM] Parcial {symbol} ({motivo_parcial}) ${pnl_parte:+.2f} "
+            f"| rest=${novo_restante:.2f}"
+        )
         salvar_estado(forcar=True)
         return novo_restante < 1.0
 
@@ -2049,9 +1979,8 @@ async def avaliar_e_atualizar_posicao(symbol, bid, pos, agora_mono, agora_ts=Non
     pos["pico_pct"] = pico_pct
     tempo_aberta = max(0.0, agora_mono - float(pos.get("ts_compra_mono", agora_mono)))
 
-    # 1) Trailing inteligente: ativa no gatilho por volatilidade (0.20/0.30/0.40%), recuos intactos
-    gatilho_trail = float(pos.get("trail_ativacao_pct", TRAILING_ATIVACAO_FIXA))
-    if pico_pct >= gatilho_trail:
+    # 1) Trailing stop (ativação em 0.40%)
+    if pico_pct >= TRAILING_ATIVACAO_FIXA:
         pos["trailing_ativo"] = True
         recuo_atual = _calcular_recuo_trailing_adaptativo(pico_pct)
         pos["recuo_trailing_pct"] = recuo_atual
@@ -2060,12 +1989,7 @@ async def avaliar_e_atualizar_posicao(symbol, bid, pos, agora_mono, agora_ts=Non
             pos["sl"] = preco_trailing
             pos["sl_pct_efetivo"] = (preco_trailing - entry) / entry
 
-    # IA 2/3 (observação/telemetria)
-    p_cont, p_rev = ia_avaliar_trailing_e_protecao(symbol, bid, pos)
-    pos["ia_p_cont"] = round(p_cont, 3)
-    pos["ia_p_rev"] = round(p_rev, 3)
-
-    # 2) Saída parcial em stops mais largos
+    # 2) Saída parcial em stops mais largos (dentro do teto de -3.0%)
     sl_inicial_pct = float(pos.get("sl_base_pct", pos.get("sl_pct", SL_MAX_PCT)))
     if (not pos.get("trailing_ativo")) and sl_inicial_pct >= PARCIAL_STOP_LARGO_GATILHO_SL_PCT and var_pct < 0.0:
         parciais_feitas = set(pos.get("parciais_sl_feitas") or [])
@@ -2073,16 +1997,23 @@ async def avaliar_e_atualizar_posicao(symbol, bid, pos, agora_mono, agora_ts=Non
             if idx in parciais_feitas:
                 continue
             if abs(var_pct) >= gatilho_pct:
-                if _reavaliar_2_ticks(symbol, bid, pos, f"parcial_sl_{idx}", "QUEDA") == "CONFIRMADO_QUEDA":
-                    zerou = await _executar_saida_parcial_queda(symbol, pos, bid, str(pos.get("origem_preco", "WS_BOOK")), idx, gatilho_pct, frac_venda, now_ts)
+                veredito_queda = _reavaliar_2_ticks(symbol, bid, pos, f"parcial_sl_{idx}", "QUEDA")
+                if veredito_queda == "CONFIRMADO_QUEDA":
+                    origem_preco = str(pos.get("origem_preco", "WS_BOOK"))
+                    zerou = await _executar_saida_parcial_queda(
+                        symbol, pos, bid, origem_preco, idx, gatilho_pct, frac_venda, now_ts
+                    )
                     if zerou:
                         return True, 0.0, "PARCIAL_ZEROU"
                 break
 
-    # 3) TP por tempo
+    # 3) Janela 10m e reavaliações de 5m: se estiver acima das taxas, vende na reversão
     ultimo_check_tp = float(pos.get("tp_tempo_ultimo_check_mono", 0.0) or 0.0)
     ciclo_tp = int(pos.get("tp_tempo_ultimo_ciclo", 0) or 0)
-    pode_checar_tp = (tempo_aberta >= TP_TEMPO_MIN_SEG and ciclo_tp == 0) or (ciclo_tp > 0 and (agora_mono - ultimo_check_tp) >= TP_TEMPO_REAVALIACAO_SEG)
+    pode_checar_tp = (
+        (tempo_aberta >= TP_TEMPO_MIN_SEG and ciclo_tp == 0)
+        or (ciclo_tp > 0 and (agora_mono - ultimo_check_tp) >= TP_TEMPO_REAVALIACAO_SEG)
+    )
     if (not pos.get("trailing_ativo")) and pode_checar_tp:
         if var_pct < TAXA_BINANCE_TOTAL:
             pos["tp_tempo_ultimo_ciclo"] = max(1, ciclo_tp + 1)
@@ -2093,12 +2024,13 @@ async def avaliar_e_atualizar_posicao(symbol, bid, pos, agora_mono, agora_ts=Non
                 ciclo_tp += 1
                 pos["tp_tempo_ultimo_ciclo"] = ciclo_tp
                 pos["tp_tempo_ultimo_check_mono"] = agora_mono
+                min_equiv = 10 + (ciclo_tp - 1) * 5
                 if veredito_tp == "CONFIRMADO_QUEDA":
                     pnl_usd = calcular_pnl_liquido_binance(pos["valor_usd"], entry, bid)
                     if pnl_usd > 0.0:
-                        return True, pnl_usd, f"TP_TEMPO_{10 + (ciclo_tp - 1) * 5}M_REVERSAO"
+                        return True, pnl_usd, f"TP_TEMPO_{min_equiv}M_REVERSAO"
 
-    # 4) Stop Loss / Trailing
+    # 4) Stop Loss / Trailing direto
     if bid <= float(pos.get("sl", 0.0)):
         pnl_usd = calcular_pnl_liquido_binance(pos["valor_usd"], entry, bid)
         if pos.get("trailing_ativo"):
@@ -2123,13 +2055,19 @@ async def executar_fechamento_posicao(symbol, pos, bid, origem_preco, pnl_usd, m
             param = reanalisar_e_registrar_trade(symbol, pos, bid, pnl_usd, motivo)
             registrar_cooldown_venda(symbol, param.get("lockdown_seg", 900.0), param.get("tipo_cd", "LOCK"))
             registrar_janela_recompra_24h(symbol, agora_ts)
-            ia_aprender_no_fechamento(pos, pnl_usd)
-            stats["ultima_venda"] = f"{symbol} ({motivo}) ${pnl_usd:+.2f} @ {formatar_preco(bid)} [{origem_preco}]"
+            stats["ultima_venda"] = (
+                f"{symbol} ({motivo}) ${pnl_usd:+.2f} @ {formatar_preco(bid)} [{origem_preco}]"
+            )
             stats["ts_ultima_venda"] = agora_ts
         positions.pop(symbol, None)
         encerrar_watcher(symbol)
         if not positions:
             _inicio_sem_posicao = time.monotonic()
+        stats["status"] = (
+            f"[SIM] Vendeu {symbol} ({motivo}) ${pnl_usd:+.2f} "
+            f"| ent={formatar_preco(pos['entry'])} sai={formatar_preco(bid)} "
+            f"pico={float(pos.get('pico_pct', 0.0))*100:+.2f}%"
+        )
         salvar_estado(forcar=True)
         return True
 
@@ -2146,7 +2084,8 @@ async def varrer_saidas_posicoes(agora_mono, agora_ts, via_watchdog=False):
             continue
         fechou, pnl_usd, motivo = await avaliar_e_atualizar_posicao(symbol, bid, pos, agora_mono, agora_ts)
         if fechou:
-            await executar_fechamento_posicao(symbol, pos, bid, origem_preco, pnl_usd, f"WD_{motivo}" if via_watchdog else motivo, agora_ts)
+            motivo_final = f"WD_{motivo}" if via_watchdog else motivo
+            await executar_fechamento_posicao(symbol, pos, bid, origem_preco, pnl_usd, motivo_final, agora_ts)
 
 
 async def _reiniciar_task_gerenciada(tasks_ref, chave, coro_factory, motivo):
@@ -2160,6 +2099,7 @@ async def _reiniciar_task_gerenciada(tasks_ref, chave, coro_factory, motivo):
     tasks_ref[chave] = asyncio.create_task(coro_factory())
     stats["reconexoes_watchdog"] = int(stats.get("reconexoes_watchdog", 0)) + 1
     stats["alerta_watchdog"] = f"RECUPERADO ({motivo})"
+    print(f"[WATCHDOG] Reiniciou '{chave}' -> {motivo}", flush=True)
 
 
 async def watchdog_supervisor(exchange, tasks_ref):
@@ -2169,28 +2109,61 @@ async def watchdog_supervisor(exchange, tasks_ref):
         now_ts = time.time()
         stats["ciclos_watchdog"] = int(stats.get("ciclos_watchdog", 0)) + 1
         stats["ts_ultimo_watchdog"] = now_ts
+
         for s in list(active_workers.keys()):
             task = active_workers.get(s)
             if task is None or task.done():
                 active_workers.pop(s, None)
+                stats["reconexoes_watchdog"] = int(stats.get("reconexoes_watchdog", 0)) + 1
+
         for sym, pos in list(positions.items()):
-            if pos and sym not in active_workers and len(active_workers) < MAX_WATCHERS:
+            if not pos:
+                continue
+            ultimo_tick = float(pos.get("ultimo_tick_mono", 0.0) or 0.0)
+            if ultimo_tick > 0.0 and (agora_mono - ultimo_tick) > (STALE_TICK_SEG * 1.5):
+                encerrar_watcher(sym)
+                pos["ultimo_tick_mono"] = agora_mono
+                stats["reconexoes_watchdog"] = int(stats.get("reconexoes_watchdog", 0)) + 1
+            if sym not in active_workers and len(active_workers) < MAX_WATCHERS:
                 active_workers[sym] = asyncio.create_task(start_watcher(exchange, sym))
+
         tk_task = tasks_ref.get("tickers")
         ts_tk = float(stats.get("ts_ultimo_tickers", 0.0) or 0.0)
         if tk_task is None or tk_task.done() or (ts_tk > 0.0 and (now_ts - ts_tk) > WATCHDOG_TICKERS_MAX_SEG):
-            await _reiniciar_task_gerenciada(tasks_ref, "tickers", lambda: stream_tickers_ws(exchange), "TICKERS_STALE")
+            await _reiniciar_task_gerenciada(
+                tasks_ref, "tickers", lambda: stream_tickers_ws(exchange), "TICKERS_STALE"
+            )
+            stats["ts_ultimo_tickers"] = now_ts
+
         painel_task = tasks_ref.get("painel")
         ts_painel = float(stats.get("ts_ultimo_painel", 0.0) or 0.0)
-        if painel_task is None or painel_task.done() or (ts_painel > 0.0 and (now_ts - ts_painel) > WATCHDOG_PAINEL_MAX_SEG):
-            await _reiniciar_task_gerenciada(tasks_ref, "painel", exibir_painel, "PAINEL_STALE")
+        if (
+            painel_task is None
+            or painel_task.done()
+            or (ts_painel > 0.0 and (now_ts - ts_painel) > WATCHDOG_PAINEL_MAX_SEG)
+        ):
+            await _reiniciar_task_gerenciada(
+                tasks_ref, "painel", exibir_painel, f"PAINEL_{max(0.0, now_ts - ts_painel):.0f}s"
+            )
+            stats["ts_ultimo_painel"] = now_ts
+
         sup_task = tasks_ref.get("supervisor")
         ts_ciclo = float(stats.get("ts_ultimo_ciclo", 0.0) or 0.0)
         atraso_sup = (now_ts - ts_ciclo) if ts_ciclo > 0.0 else 0.0
         if sup_task is None or sup_task.done() or atraso_sup > WATCHDOG_CONGELAMENTO_SEG:
             if positions:
                 await varrer_saidas_posicoes(agora_mono, now_ts, via_watchdog=True)
-            await _reiniciar_task_gerenciada(tasks_ref, "supervisor", lambda: market_supervisor(exchange, iniciar_tickers=False), "SUPERVISOR_STALE")
+            motivo_sup = f"SUPERVISOR_{atraso_sup:.0f}s" if atraso_sup > WATCHDOG_CONGELAMENTO_SEG else "SUPERVISOR_CAIU"
+            await _reiniciar_task_gerenciada(
+                tasks_ref, "supervisor", lambda: market_supervisor(exchange, iniciar_tickers=False), motivo_sup
+            )
+            stats["ts_ultimo_ciclo"] = now_ts
+            await enviar_alerta_telegram(
+                f"🐕 <b>WATCHDOG AUTORRECUPERAÇÃO</b>\n"
+                f"Supervisor destravado automaticamente (<code>{motivo_sup}</code>).\n"
+                f"📂 Carteiras: {len(positions)}/{MAX_POSICOES_SIMULTANEAS} | "
+                f"Reconexões: {stats['reconexoes_watchdog']}"
+            )
         else:
             stats["alerta_watchdog"] = "ATIVO"
 
@@ -2202,6 +2175,7 @@ async def market_supervisor(exchange, iniciar_tickers=True):
     limpar_dados_antigos_3d(forcar_hora=True)
     if iniciar_tickers:
         asyncio.create_task(stream_tickers_ws(exchange))
+
     while not ws_tickers_cache:
         stats["ts_ultimo_ciclo"] = time.time()
         await asyncio.sleep(0.2)
@@ -2216,12 +2190,20 @@ async def market_supervisor(exchange, iniciar_tickers=True):
             stats["ciclos_supervisor"] = int(stats.get("ciclos_supervisor", 0)) + 1
             stats["ts_ultimo_ciclo"] = agora_ts
             limpar_dados_antigos_3d(agora_ts, forcar_hora=False)
+
             pausa_global = await atualizar_e_verificar_trava_global(agora_mono, agora_ts)
+
+            for s in list(active_workers.keys()):
+                task = active_workers.get(s)
+                if task is None or task.done():
+                    active_workers.pop(s, None)
 
             candidatos_filtrados = [
                 (s, float(tk.get("percentage") or 0.0))
                 for s, tk in tickers.items()
-                if isinstance(s, str) and s.endswith("/USDT") and isinstance(tk, dict)
+                if isinstance(s, str)
+                and s.endswith("/USDT")
+                and isinstance(tk, dict)
                 and MIN_VOLUME_24H < float(tk.get("quoteVolume") or 0.0) < MAX_VOLUME_24H
                 and float(tk.get("percentage") or 0.0) > MIN_ALTA_24H_PCT
                 and not moeda_em_cooldown(s, agora_ts)
@@ -2230,11 +2212,18 @@ async def market_supervisor(exchange, iniciar_tickers=True):
             candidatos_ordenados = [s for s, _ in candidatos_filtrados]
 
             vagas_altas = max(0, MAX_WATCHERS - len(positions))
-            alvo_watchers = list(dict.fromkeys(list(positions.keys()) + [s for s in candidatos_ordenados if s not in positions][:vagas_altas]))
+            altas_selecionadas = [s for s in candidatos_ordenados if s not in positions][:vagas_altas]
+            alvo_watchers = list(dict.fromkeys(list(positions.keys()) + altas_selecionadas))
+
             for s in list(active_workers.keys()):
                 if s not in alvo_watchers and s not in positions:
                     encerrar_watcher(s)
-            stats["top_gainers"] = [f"{s} ({float((tickers.get(s) or {}).get('percentage') or 0.0):+.2f}%)" for s in candidatos_ordenados[:6]]
+
+            stats["top_gainers"] = [
+                f"{s} ({float((tickers.get(s) or {}).get('percentage') or 0.0):+.2f}%)"
+                for s in candidatos_ordenados[:6]
+            ]
+
             for s in alvo_watchers:
                 if s not in active_workers and len(active_workers) < MAX_WATCHERS:
                     active_workers[s] = asyncio.create_task(start_watcher(exchange, s))
@@ -2242,7 +2231,11 @@ async def market_supervisor(exchange, iniciar_tickers=True):
             for s in list(active_workers.keys()):
                 hist = price_history.get(s)
                 closes_s = (hist or {}).get("close") or []
-                preco_s = float(closes_s[-1]) if closes_s else float((tickers.get(s) or {}).get("last") or 0.0)
+                preco_s = (
+                    float(closes_s[-1])
+                    if closes_s
+                    else float((tickers.get(s) or {}).get("last") or 0.0)
+                )
                 if preco_s > 0:
                     registrar_periodo_moeda(s, preco_s, indicators_cache.get(s), market_data.get(s), agora_ts)
 
@@ -2254,7 +2247,16 @@ async def market_supervisor(exchange, iniciar_tickers=True):
             await atualizar_e_verificar_trava_global(agora_mono, agora_ts)
 
             if pausa_global:
-                stats["ultimo_bloqueio_compra"] = "PAUSA_GLOBAL_24H / FINALIZADO"
+                if stats.get("operacoes_finalizadas_7d"):
+                    stats["ultimo_bloqueio_compra"] = "FINALIZADO_7D (/start p/ reativar)"
+                elif stats.get("aguardando_confirmacao_retorno"):
+                    stats["ultimo_bloqueio_compra"] = (
+                        f"AGUARDANDO_CONFIRMACAO_24H ({stats.get('perguntas_retorno_enviadas', 0)}/{MAX_PERGUNTAS_RETORNO_DIAS})"
+                    )
+                else:
+                    restante_h = max(0.0, (float(stats.get("pausa_ate_ts", 0.0) or 0.0) - agora_ts) / 3600.0)
+                    stats["ultimo_bloqueio_compra"] = f"PAUSA_GLOBAL_24H ({restante_h:.1f}h)"
+                stats["moeda_propicia"] = "Pausado (aguardando retorno)"
                 stats["latencia"] = (time.perf_counter() - inicio) * 1000
                 salvar_estado()
                 await asyncio.sleep(SLEEP_SUPERVISOR_SEG)
@@ -2265,17 +2267,23 @@ async def market_supervisor(exchange, iniciar_tickers=True):
             elif saldo_disponivel_composto() < VALOR_TRADE_FIXO_USD:
                 bloqueio_ciclo = f"SEM_SALDO_LIVRE (${saldo_disponivel_composto():.2f})"
 
-            # Coleta candidatos válidos para aplicar IA em LEITURA (desempate) ou FORCA (ajuste fino)
-            candidatos_prontos = []
             for symbol in list(active_workers.keys()):
-                if moeda_em_cooldown(symbol, agora_ts) or symbol in positions:
+                if moeda_em_cooldown(symbol, agora_ts):
+                    if symbol not in positions:
+                        encerrar_watcher(symbol)
+                    continue
+                if symbol not in indicators_cache or symbol not in market_data or symbol not in price_history:
                     continue
                 ind, md, hist = indicators_cache.get(symbol), market_data.get(symbol), price_history.get(symbol)
-                if not ind or not md or not hist or not (hist.get("close") or []):
+                if not ind or not md or not hist:
                     continue
-                bid = float(hist["close"][-1])
+                closes = hist.get("close") or []
+                if not closes:
+                    continue
+                bid = float(closes[-1])
                 if bid <= 0:
                     continue
+
                 if symbol not in _ohlcv_1h_3h_cache and symbol not in _seed_em_andamento:
                     asyncio.create_task(buscar_historico_1h_3h_binance(exchange, symbol))
                 if symbol not in _ohlcv_6h_cache and symbol not in _seed_6h_em_andamento:
@@ -2283,75 +2291,115 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                 if symbol not in _ohlcv_5m_binance_cache and symbol not in _seed_5m_em_andamento:
                     asyncio.create_task(buscar_5m_binance_autorizada(exchange, symbol))
 
+                var_1h_est, _, _ = estimar_volatilidade_1h_3h_e_atr(symbol, bid, ind)
                 vwap_atual = obter_vwap_atual(md, hist)
-                if not validar_sinal_entrada(symbol, md, ind, bid, vwap_atual, tem_outras_opcoes):
+                sinal_valido = validar_sinal_entrada(symbol, md, ind, bid, vwap_atual, tem_outras_opcoes)
+                if not sinal_valido:
                     _timing_estado.pop(symbol, None)
                     continue
+
                 tem_outras_opcoes = True
                 timing_ok, motivo_timing = analista_timing_entrada(symbol, bid, md, ind, vwap_atual, agora_mono)
                 perfil_entrada = classificar_perfil_entrada(symbol, md, ind, motivo_timing, bid, vwap_atual)
                 bypass_perfis = avaliar_bypass_perfis(md, ind, symbol=symbol, preco_atual=bid, vwap_atual=vwap_atual)
                 bypass_ok = bool(bypass_perfis.get(perfil_entrada, False))
-                sl_pct, vol_3h_pct, expelir_sl = calcular_sl_atr_e_filtro_3h(symbol, bid, ind, perfil=perfil_entrada, bypass_ok=bypass_ok)
-                if expelir_sl:
-                    bloqueio_ciclo = f"FILTRO_3H ({symbol} {vol_3h_pct*100:.2f}%)"
-                    continue
 
-                prob_ia, faixa_ia, feat_ia = ia_avaliar_entrada(symbol, bid, md, ind, vwap_atual)
-                vol_reg, gatilho_trail, _ = classificar_volatilidade_trailing(symbol, bid, ind)
+                sl_pct, vol_3h_pct, _ = calcular_sl_atr_e_filtro_3h(
+                    symbol, bid, ind, perfil=perfil_entrada, bypass_ok=bypass_ok
+                )
 
+                valor_usd = VALOR_TRADE_FIXO_USD
+                srsi_diag = str(ind.get("stoch_rsi_diag", "NEUTRO"))
+                alertas_book = ",".join(md.get("book_alertas") or [])
                 if moeda_propicia_encontrada == "Nenhuma no momento":
+                    bk_txt = f" | BK[{alertas_book}]" if alertas_book else ""
+                    bp_tag = "BP:OK" if bypass_ok else "BP:NO"
                     moeda_propicia_encontrada = (
-                        f"{symbol} [{perfil_entrada} SL=-{sl_pct*100:.2f}% T={vol_reg}:{gatilho_trail*100:.2f}%] "
-                        f"IA={prob_ia*100:.0f}%({faixa_ia}/{ia_state['modo']}) | {motivo_timing}"
+                        f"{symbol} [{perfil_entrada} {bp_tag} SL=-{sl_pct*100:.2f}%] ${valor_usd:.2f} "
+                        f"| {motivo_timing} | {srsi_diag} | RSI {float(ind.get('rsi', 50.0)):.0f} "
+                        f"| V3h {vol_3h_pct*100:.2f}%{bk_txt}"
                     )
+
                 if not timing_ok:
                     bloqueio_ciclo = bloqueio_ciclo or f"TIMING ({symbol}:{motivo_timing})"
                     continue
-                candidatos_prontos.append((symbol, bid, md, ind, vwap_atual, perfil_entrada, bypass_ok, sl_pct, vol_3h_pct, motivo_timing, prob_ia, feat_ia, vol_reg, gatilho_trail))
 
-            # Ordenação: em SOMBRA mantém ordem original; em LEITURA/FORCA ajuda a escolher
-            if ia_state["modo"] in ("LEITURA", "FORCA") and len(candidatos_prontos) > 1:
-                candidatos_prontos.sort(key=lambda item: item[10], reverse=True)
-
-            for symbol, bid, md, ind, vwap_atual, perfil_entrada, bypass_ok, sl_pct, vol_3h_pct, motivo_timing, prob_ia, feat_ia, vol_reg, gatilho_trail in candidatos_prontos:
-                if len(positions) >= MAX_POSICOES_SIMULTANEAS or symbol in positions:
-                    break
-                valor_usd = VALOR_TRADE_FIXO_USD
-                if ia_state["modo"] == "FORCA" and ia_state["pronta_forca"]:
-                    fator_ia = (prob_ia - 0.5) * 2.0 * IA_FORCA_AJUSTE_MAO_MAX
-                    valor_usd = max(50.0, VALOR_TRADE_FIXO_USD * (1.0 + fator_ia))
-                if saldo_disponivel_composto() < valor_usd:
-                    bloqueio_ciclo = f"SEM_SALDO_LIVRE (${saldo_disponivel_composto():.2f})"
-                    break
-
-                modo_recompra_24h, info_recompra = consultar_modo_recompra_24h(symbol, agora_ts)
-                modo_entrada = "RECOMPRA_24H" if modo_recompra_24h else "COMPRA_NORMAL"
-                var_1h_est, _, _ = estimar_volatilidade_1h_3h_e_atr(symbol, bid, ind)
-                positions[symbol] = {
-                    "tier": "FIXO", "modo_entrada": modo_entrada, "perfil": perfil_entrada, "bypass_ok": bypass_ok,
-                    "ultimo_bid_eval": bid, "timing_motivo": motivo_timing, "entry": bid, "ultimo_tick_mono": agora_mono,
-                    "origem_preco": "WS_BOOK", "stale_s": 0.0, "valor_usd": valor_usd, "parciais_sl_feitas": [],
-                    "amount": valor_usd / bid, "sl_inicial": bid * (1.0 - sl_pct), "sl": bid * (1.0 - sl_pct),
-                    "sl_base_pct": sl_pct, "sl_pct": sl_pct, "sl_pct_efetivo": -sl_pct, "vol_3h_entrada_pct": vol_3h_pct,
-                    "pico_pct": 0.0, "trailing_ativo": False, "vol_regime_trailing": vol_reg,
-                    "trail_ativacao_pct": gatilho_trail, "recuo_trailing_pct": TRAILING_RECUO_BASE,
-                    "vol_1h_entrada": var_1h_est, "ts_compra_mono": agora_mono, "tp_tempo_ultimo_ciclo": 0,
-                    "tp_tempo_ultimo_check_mono": agora_mono, "hora_compra": time.strftime("%H:%M:%S"),
-                    "ia_modo_entrada": ia_state["modo"], "ia_prob_entrada": round(prob_ia, 4), "ia_feat_entrada": feat_ia,
-                }
-                stats["compras_total"] = int(stats.get("compras_total", 0)) + 1
-                stats["volume_comprado_usd"] = float(stats.get("volume_comprado_usd", 0.0)) + valor_usd
-                stats["ts_ultima_compra"] = agora_ts
-                stats["ultima_compra"] = (
-                    f"#{stats['compras_total']} {symbol} [{perfil_entrada} SL=-{sl_pct*100:.2f}% "
-                    f"T={vol_reg}:{gatilho_trail*100:.2f}% IA={prob_ia*100:.0f}%/{ia_state['modo']}] ${valor_usd:.2f}"
-                )
-                salvar_estado(forcar=True)
+                vagas_livres = MAX_POSICOES_SIMULTANEAS - len(positions)
+                if (
+                    vagas_livres > 0
+                    and symbol not in positions
+                    and saldo_disponivel_composto() >= valor_usd
+                ):
+                    modo_recompra_24h, info_recompra = consultar_modo_recompra_24h(symbol, agora_ts)
+                    modo_entrada = "RECOMPRA_24H" if modo_recompra_24h else "COMPRA_NORMAL"
+                    restante_recompra_h = (
+                        max(0.0, (float(info_recompra.get("ate", 0.0)) - agora_ts) / 3600.0)
+                        if (modo_recompra_24h and isinstance(info_recompra, dict))
+                        else 0.0
+                    )
+                    positions[symbol] = {
+                        "tier": "FIXO",
+                        "modo_entrada": modo_entrada,
+                        "recompra_24h_ativa": modo_recompra_24h,
+                        "recompra_ate_ts": float((info_recompra or {}).get("ate", 0.0)) if modo_recompra_24h else 0.0,
+                        "perfil": perfil_entrada,
+                        "bypass_ok": bypass_ok,
+                        "premium": (perfil_entrada == "PREMIO"),
+                        "ultimo_bid_eval": bid,
+                        "timing_motivo": motivo_timing,
+                        "entry": bid,
+                        "ultimo_tick_mono": agora_mono,
+                        "origem_preco": "WS_BOOK",
+                        "stale_s": 0.0,
+                        "spread_entrada_pct": float(md.get("spread_pct", 0.0) or 0.0),
+                        "taxa_entrada_usd": round(valor_usd * TAXA_BINANCE_COMPRA, 4),
+                        "taxa_saida_est_usd": round(valor_usd * TAXA_BINANCE_VENDA, 4),
+                        "vwap_entrada": vwap_atual,
+                        "valor_inicial_usd": valor_usd,
+                        "valor_usd": valor_usd,
+                        "parciais_sl_feitas": [],
+                        "multiplicador_2x": MULTIPLICADOR_INVESTIMENTO,
+                        "amount": valor_usd / bid,
+                        "sl_inicial": bid * (1.0 - sl_pct),
+                        "sl": bid * (1.0 - sl_pct),
+                        "sl_base_pct": sl_pct,
+                        "sl_pct": sl_pct,
+                        "sl_pct_efetivo": -sl_pct,
+                        "vol_3h_entrada_pct": vol_3h_pct,
+                        "pico_pct": 0.0,
+                        "trailing_ativo": False,
+                        "trail_ativacao_pct": TRAILING_ATIVACAO_FIXA,
+                        "recuo_trailing_pct": TRAILING_RECUO_BASE,
+                        "vol_1h_entrada": var_1h_est,
+                        "ts_compra_mono": agora_mono,
+                        "tp_tempo_ultimo_ciclo": 0,
+                        "tp_tempo_ultimo_check_mono": agora_mono,
+                        "hora_compra": time.strftime("%H:%M:%S"),
+                    }
+                    stats["compras_total"] = int(stats.get("compras_total", 0)) + 1
+                    stats["volume_comprado_usd"] = float(stats.get("volume_comprado_usd", 0.0)) + valor_usd
+                    stats["ts_ultima_compra"] = agora_ts
+                    tag_modo = f"{modo_entrada} {restante_recompra_h:.1f}h" if modo_recompra_24h else modo_entrada
+                    stats["ultima_compra"] = (
+                        f"#{stats['compras_total']} {symbol} [{modo_entrada} | {perfil_entrada} SL=-{sl_pct*100:.2f}%] ${valor_usd:.2f} "
+                        f"@ {formatar_preco(bid)} ({motivo_timing} | V3h {vol_3h_pct*100:.2f}%)"
+                    )
+                    stats["ultima_tier"] = f"{tag_modo} | {perfil_entrada} SL=-{sl_pct*100:.2f}% (${valor_usd:.2f})"
+                    stats["status"] = (
+                        f"[SIM] Comprado [{tag_modo} | {perfil_entrada} SL=-{sl_pct*100:.2f}%] {symbol} @ {formatar_preco(bid)} "
+                        f"| {motivo_timing} ({len(positions)}/{MAX_POSICOES_SIMULTANEAS})"
+                    )
+                    salvar_estado(forcar=True)
 
             if bloqueio_ciclo:
                 stats["ultimo_bloqueio_compra"] = bloqueio_ciclo
             stats["moeda_propicia"] = moeda_propicia_encontrada
+            if not positions and not stats.get("trava_ativa"):
+                stats["status"] = (
+                    f"Ciclo WS Altas 24h ({len(active_workers)}/{MAX_WATCHERS} W | "
+                    f"0/{MAX_POSICOES_SIMULTANEAS} C) | Propícia: {moeda_propicia_encontrada}"
+                )
+
         except Exception as e:
             erros_consecutivos += 1
             stats["status"] = f"Aguardando dados WS ({type(e).__name__})"
@@ -2375,7 +2423,10 @@ def _resumo_imbalance_watchers(limite=5):
         bate = "OK" if imbalance_bate_com_historico(sym, imb) else "--"
         top5 = float(md.get("ob_pressao_top5", 0.0))
         srsi_k = float(ind.get("stoch_rsi_k", 50.0))
-        linhas.append((imb, f"{sym} imb={imb:+.2f} (med={med:+.2f}/{bate}) bk={top5:+.2f} sRSI={srsi_k:.0f}"))
+        niveis = int(md.get("book_niveis", BOOK_DEPTH_WS))
+        linhas.append(
+            (imb, f"{sym} imb={imb:+.2f} (med={med:+.2f}/{bate}) bk{niveis}={top5:+.2f} sRSI={srsi_k:.0f}")
+        )
     linhas.sort(key=lambda x: x[0], reverse=True)
     return " | ".join(txt for _, txt in linhas[:limite]) or "sem dados"
 
@@ -2386,19 +2437,56 @@ def montar_relatorio_telegram():
     win_rate = (int(stats.get("win", 0)) / tot * 100.0) if tot > 0 else 0.0
     ram_txt = f"{stats['ram_pct']:.1f}%" if stats.get("ram_pct") is not None else "N/D"
     now_ts = time.time()
+    pulso_txt = f"#{stats.get('ciclos_supervisor', 0)} (há {formatar_idade_seg(stats.get('ts_ultimo_ciclo'), now_ts)})"
+    wd_idade = formatar_idade_seg(stats.get("ts_ultimo_watchdog"), now_ts)
+    trail_txt = resumo_trailing_posicoes()
+    if stats.get("operacoes_finalizadas_7d"):
+        pausa_txt = "FINALIZADO_7D"
+    elif stats.get("pausa_compras_24h"):
+        rest_h = max(0.0, (float(stats.get("pausa_ate_ts", 0.0) or 0.0) - now_ts) / 3600.0)
+        pausa_txt = f"24H ({rest_h:.1f}h | {stats.get('perguntas_retorno_enviadas', 0)}/{MAX_PERGUNTAS_RETORNO_DIAS}d)"
+    else:
+        pausa_txt = "OFF"
+    try:
+        conn = obter_db()
+        qtd_per = conn.execute("SELECT COUNT(*) FROM periodos_moeda").fetchone()[0]
+        qtd_dna = conn.execute("SELECT COUNT(*) FROM dna_watchers_5m").fetchone()[0]
+        qtd_tr = conn.execute("SELECT COUNT(*) FROM trades_moeda").fetchone()[0]
+    except Exception:
+        qtd_per, qtd_dna, qtd_tr = 0, 0, 0
+
     return (
-        f"📊 <b>STATUS DO ROBÔ</b> [SIM WS 12x${VALOR_TRADE_FIXO_USD:.0f} | TAXA {TAXA_BINANCE_TOTAL*100:.3f}%]\n"
-        f"{resumo_ia_telegram()}\n"
-        f"📈 <b>Trail ATR:</b> B={TRAILING_GATILHO_BAIXA*100:.2f}% / M={TRAILING_GATILHO_MEDIA*100:.2f}% / "
-        f"A={TRAILING_GATILHO_ALTA*100:.2f}% (recuos intactos) | {resumo_trailing_posicoes()}\n"
-        f"👁️ <b>Watchers:</b> {len(active_workers)}/{MAX_WATCHERS} | 📂 <b>Carteiras:</b> {len(positions)}/{MAX_POSICOES_SIMULTANEAS} | 🧠 <b>RAM:</b> {ram_txt}\n"
-        f"💼 <b>Banca:</b> ${float(stats.get('banca', 0.0)):,.2f} | <b>Livre:</b> ${saldo_disponivel_composto():,.2f} | <b>Lucro:</b> ${float(stats.get('lucro_liq', 0.0)):+.2f}\n"
-        f"💹 <b>Juros:</b> {comp['fator_banca']:.4f}x | <b>Dia:</b> {comp['lucro_dia_pct']:+.2f}%\n"
+        f"📊 <b>STATUS DO ROBÔ</b> [SIM WS 12x${VALOR_TRADE_FIXO_USD:.0f} | "
+        f"{MULTIPLICADOR_INVESTIMENTO:.0f}x | TAXA {TAXA_BINANCE_TOTAL*100:.3f}%]\n"
+        f"💓 <b>Pulso:</b> {pulso_txt} | ⚡ {float(stats.get('latencia', 0.0)):.0f}ms | DB err: {stats.get('erros_db', 0)}\n"
+        f"🐕 <b>Watchdog:</b> {stats.get('alerta_watchdog', 'ATIVO')} (há {wd_idade} | rec: {stats.get('reconexoes_watchdog', 0)}) | "
+        f"🛑 <b>PR {PERDA_GLOBAL_MAX_PCT*100:.0f}%:</b> {pausa_txt}\n"
+        f"🆔 <b>Instância:</b> <code>{INSTANCIA_ID}</code>\n"
+        f"👁️ <b>Watchers:</b> {len(active_workers)}/{MAX_WATCHERS} | "
+        f"📂 <b>Carteiras:</b> {len(positions)}/{MAX_POSICOES_SIMULTANEAS} | 🧠 <b>RAM:</b> {ram_txt}\n"
+        f"📈 <b>Trailing:</b> {trail_txt}\n"
+        f"💼 <b>Banca:</b> ${float(stats.get('banca', 0.0)):,.2f} | <b>Livre:</b> ${saldo_disponivel_composto():,.2f} | "
+        f"<b>Lucro:</b> ${float(stats.get('lucro_liq', 0.0)):+.2f}\n"
+        f"💹 <b>Juros Compostos:</b> {comp['fator_banca']:.4f}x | <b>Dia:</b> {comp['lucro_dia_pct']:+.2f}% | "
+        f"<b>1 Ano:</b> ${comp['previsao_1_ano_usd']:+,.2f}\n"
+        f"🗄️ <b>DB 3D:</b> {qtd_per} per. | {qtd_dna} DNA5m | {qtd_tr} trades\n"
+        f"♻️ <b>Recompra 24h:</b> {len([s for s in recompra_janelas_24h if consultar_modo_recompra_24h(s, now_ts)[0]])} ativas | <b>Expira:</b> 24h após venda\n"
+        f"📏 <b>Mão:</b> Fixa ${VALOR_TRADE_FIXO_USD:.2f} (sem tiers) | <b>Perfis:</b> REPIQUE/PADRAO/PREMIO\n"
+        f"⏱️ <b>TP Tempo:</b> 1ª {TP_TEMPO_MIN_SEG/60:.0f}m, depois cada {TP_TEMPO_REAVALIACAO_SEG/60:.0f}m (&gt;={TAXA_BINANCE_TOTAL*100:.2f}%)\n"
+        f"🚀 <b>Bypass:</b> VWAP &lt;={VWAP_BYPASS_MAX_PCT*100:.1f}%\n"
+        f"🛡️ <b>SL Faixa:</b> -{SL_MIN_PCT*100:.1f}% a -{SL_MAX_PCT*100:.1f}% "
+        f"(R:-{SL_REPIQUE_TETO_PCT*100:.1f}%/P:-{SL_PADRAO_TETO_PCT*100:.1f}%/Pr:-{SL_PREMIO_TETO_PCT*100:.1f}%) | "
+        f"<b>Parciais:</b> -1.2% / -2.1% (fluxo)\n"
+        f"⚖️ <b>Embalo/Book/sRSI:</b> {_resumo_imbalance_watchers(4)}\n"
         f"✅ <b>Propícia:</b> {stats.get('moeda_propicia', 'Nenhuma no momento')}\n"
         f"🚧 <b>Bloqueio:</b> {stats.get('ultimo_bloqueio_compra', 'Nenhum')}\n"
-        f"🛒 <b>Compras:</b> {stats.get('compras_total', 0)} | 🧾 {stats.get('ultima_compra', 'Nenhuma ainda')}\n"
-        f"💸 <b>Última venda:</b> {stats.get('ultima_venda', 'Nenhuma ainda')}\n"
-        f"📊 <b>W/L:</b> {stats.get('win', 0)}/{stats.get('loss', 0)} ({win_rate:.0f}%)"
+        f"🛒 <b>Compras:</b> {stats.get('compras_total', 0)} (${float(stats.get('volume_comprado_usd', 0.0)):,.2f}) "
+        f"[há {formatar_idade_seg(stats.get('ts_ultima_compra'), now_ts)}]\n"
+        f"🧾 <b>Última compra:</b> {stats.get('ultima_compra', 'Nenhuma ainda')}\n"
+        f"💸 <b>Última venda:</b> {stats.get('ultima_venda', 'Nenhuma ainda')} "
+        f"[há {formatar_idade_seg(stats.get('ts_ultima_venda'), now_ts)}]\n"
+        f"📊 <b>W/L:</b> {stats.get('win', 0)}/{stats.get('loss', 0)} ({win_rate:.0f}%)\n"
+        f"📍 <b>Estado:</b> {stats.get('status', '')}"
     )
 
 
@@ -2408,30 +2496,16 @@ async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(montar_relatorio_telegram(), parse_mode="HTML")
 
 
-async def cmd_ia(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not update.message:
-        return
-    _registrar_chat_id(update.message.chat_id)
-    args = [a.upper() for a in (context.args or [])]
-    if args and args[0] in ("SOMBRA", "LEITURA", "FORCA"):
-        ia_state["modo"] = args[0]
-        ia_state["ultimo_motivo_modo"] = f"Definido manualmente via /ia {args[0]}."
-        salvar_ia_estado()
-        await update.message.reply_text(f"✅ Modo da IA alterado para <b>{args[0]}</b>.", parse_mode="HTML")
-        return
-    await update.message.reply_text(
-        f"{resumo_ia_telegram()}\nMotivo: {ia_state['ultimo_motivo_modo']}\n"
-        f"Use <code>/ia sombra</code>, <code>/ia leitura</code> ou <code>/ia forca</code>.",
-        parse_mode="HTML",
-    )
-
-
 async def cmd_ajuda(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message:
         _registrar_chat_id(update.message.chat_id)
+        if stats.get("operacoes_finalizadas_7d"):
+            msg = await _aplicar_decisao_retorno(True)
+            await update.message.reply_text(f"{msg}\n🤖 ({TELEGRAM_BOT_URL})", parse_mode="HTML")
+            return
         await update.message.reply_text(
             f"🤖 <b>Bot ativo!</b> ({TELEGRAM_BOT_URL})\n"
-            f"Comandos: <code>/status</code>, <code>/ia</code>, <code>/retornar</code>, <code>/adiar</code>, <code>/limpar</code>.",
+            f"Use <code>/status</code>, <code>/retornar</code>, <code>/adiar</code> ou <code>/limpar</code>.",
             parse_mode="HTML",
         )
 
@@ -2447,24 +2521,34 @@ async def _aplicar_decisao_retorno(aceitar: bool):
         stats["pausa_ate_ts"] = 0.0
         stats["pico_global_referencia"] = max(float(stats.get("patrimonio_atual", stats["banca"]) or 1.0), 1.0)
         stats["motivo_trava"] = ""
+        stats["status"] = "Retorno confirmado — novas compras liberadas."
         salvar_estado(forcar=True)
-        return "✅ <b>Compras reativadas!</b>"
+        return "✅ <b>Compras reativadas!</b> Novo pico de referência ajustado."
     stats["pausa_compras_24h"] = True
+    stats["trava_ativa"] = True
+    stats["aguardando_confirmacao_retorno"] = False
     stats["pausa_ate_ts"] = agora_ts + PAUSA_GLOBAL_24H_SEG
+    stats["ultima_pergunta_retorno_ts"] = 0.0
+    stats["status"] = (
+        f"Pausa global estendida por mais 24h "
+        f"({stats.get('perguntas_retorno_enviadas', 0)}/{MAX_PERGUNTAS_RETORNO_DIAS} dias)."
+    )
     salvar_estado(forcar=True)
-    return "⏳ <b>Pausa estendida por +24h.</b>"
+    return "⏳ <b>Entendido.</b> Mais <b>24 horas</b> parado; volto a perguntar amanhã."
 
 
 async def cmd_retornar(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message:
         _registrar_chat_id(update.message.chat_id)
-        await update.message.reply_text(await _aplicar_decisao_retorno(True), parse_mode="HTML")
+        msg = await _aplicar_decisao_retorno(True)
+        await update.message.reply_text(msg, parse_mode="HTML")
 
 
 async def cmd_adiar(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message:
         _registrar_chat_id(update.message.chat_id)
-        await update.message.reply_text(await _aplicar_decisao_retorno(False), parse_mode="HTML")
+        msg = await _aplicar_decisao_retorno(False)
+        await update.message.reply_text(msg, parse_mode="HTML")
 
 
 async def on_callback_retorno(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2474,7 +2558,9 @@ async def on_callback_retorno(update: Update, context: ContextTypes.DEFAULT_TYPE
     if q.message:
         _registrar_chat_id(q.message.chat_id)
     await q.answer()
-    await q.edit_message_text(await _aplicar_decisao_retorno(q.data == "retornar_sim"), parse_mode="HTML")
+    aceitar = q.data == "retornar_sim"
+    msg = await _aplicar_decisao_retorno(aceitar)
+    await q.edit_message_text(msg, parse_mode="HTML")
 
 
 async def cmd_limpar(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2484,29 +2570,10 @@ async def cmd_limpar(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"🧹 Removidos: <b>{removidos}</b>", parse_mode="HTML")
 
 
-async def exibir_painel():
-    ciclo_painel = 0
-    while True:
-        ciclo_painel += 1
-        now_ts = time.time()
-        stats["ts_ultimo_painel"] = now_ts
-        ram_txt = f"{stats['ram_pct']:.1f}%" if stats.get("ram_pct") is not None else "N/D"
-        print(
-            f"========================================\n"
-            f"🖥️ PAINEL #{ciclo_painel} | IA:{ia_state['modo']}(v{ia_state['versao']}) | "
-            f"W:{len(active_workers)}/{MAX_WATCHERS} | C:{len(positions)}/{MAX_POSICOES_SIMULTANEAS} | RAM:{ram_txt}\n"
-            f"📈 TRAIL: {resumo_trailing_posicoes()} | 💰 BANCA: {float(stats.get('banca', 0.0)):.2f}\n"
-            f"========================================",
-            flush=True,
-        )
-        await asyncio.sleep(SLEEP_PAINEL_SEG)
-
-
 async def main():
     global _telegram_app
     if not TOKEN_TELEGRAM:
         raise RuntimeError("Defina TELEGRAM_TOKEN no ambiente antes de iniciar o bot.")
-    carregar_ia_estado()
     salvar_estado(forcar=True)
     obter_db()
     limpar_dados_antigos_3d(forcar_hora=True)
@@ -2514,7 +2581,6 @@ async def main():
     app = ApplicationBuilder().token(TOKEN_TELEGRAM).build()
     _telegram_app = app
     app.add_handler(CommandHandler("status", cmd_status))
-    app.add_handler(CommandHandler("ia", cmd_ia))
     app.add_handler(CommandHandler(["start", "ajuda"], cmd_ajuda))
     app.add_handler(CommandHandler("retornar", cmd_retornar))
     app.add_handler(CommandHandler("adiar", cmd_adiar))
@@ -2545,7 +2611,6 @@ async def main():
         for t in tasks_ref.values():
             if t and not t.done():
                 t.cancel()
-        salvar_ia_estado()
         salvar_estado(forcar=True)
         try:
             await exchange.close()
@@ -2554,6 +2619,36 @@ async def main():
         await app.updater.stop()
         await app.stop()
         await app.shutdown()
+
+
+async def exibir_painel():
+    ciclo_painel = 0
+    while True:
+        ciclo_painel += 1
+        now_ts = time.time()
+        stats["ts_ultimo_painel"] = now_ts
+        ram_txt = f"{stats['ram_pct']:.1f}%" if stats.get("ram_pct") is not None else "N/D"
+        wd_idade = formatar_idade_seg(stats.get("ts_ultimo_watchdog"), now_ts)
+        resumo_atual = (
+            f"========================================\n"
+            f"🖥️ PAINEL #{ciclo_painel} | 💓 CICLO #{stats.get('ciclos_supervisor', 0)} "
+            f"(há {formatar_idade_seg(stats.get('ts_ultimo_ciclo'), now_ts)}) | "
+            f"🐕 {stats.get('alerta_watchdog', 'ATIVO')} (há {wd_idade} | r:{stats.get('reconexoes_watchdog', 0)}) | "
+            f"👁️ W: {len(active_workers)}/{MAX_WATCHERS} | 📂 C: {len(positions)}/{MAX_POSICOES_SIMULTANEAS} | "
+            f"🧠 RAM: {ram_txt}\n"
+            f"📈 TRAIL: {resumo_trailing_posicoes()} | 🚧 BLOQ: {stats.get('ultimo_bloqueio_compra', 'Nenhum')}\n"
+            f"💰 BANCA: {float(stats.get('banca', 0.0)):.2f} ({float(stats.get('lucro_liq', 0.0)):+.2f}) | "
+            f"LIVRE: {saldo_disponivel_composto():.2f}\n"
+            f"⚖️ EMBALO/BOOK/sRSI: {_resumo_imbalance_watchers(5)}\n"
+            f"🛒 COMPRAS: {stats.get('compras_total', 0)} [há {formatar_idade_seg(stats.get('ts_ultima_compra'), now_ts)}] | "
+            f"ÚLT: {stats.get('ultima_compra', 'Nenhuma ainda')}\n"
+            f"💸 ÚLT VENDA: {stats.get('ultima_venda', 'Nenhuma ainda')} [há {formatar_idade_seg(stats.get('ts_ultima_venda'), now_ts)}]\n"
+            f"📈 W/L: {stats.get('win', 0)}/{stats.get('loss', 0)} | ⚡ {float(stats.get('latencia', 0.0)):.1f}ms\n"
+            f"📍 {stats.get('status', '')}\n"
+            f"========================================"
+        )
+        print(resumo_atual, flush=True)
+        await asyncio.sleep(SLEEP_PAINEL_SEG)
 
 
 if __name__ == "__main__":
