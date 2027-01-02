@@ -44,7 +44,7 @@ asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
 
 
 # ==============================================================================
-# 1. CONFIGURAÇÕES (INVESTIMENTO POR QUALIDADE != STOP LOSS)
+# 1. CONFIGURAÇÕES
 # ==============================================================================
 @dataclass(frozen=True)
 class Config:
@@ -103,14 +103,8 @@ class Config:
     stoch_rsi_smooth_k: int = int(os.getenv("STOCH_RSI_SMOOTH_K", "2"))
     stoch_rsi_smooth_d: int = int(os.getenv("STOCH_RSI_SMOOTH_D", "2"))
 
-    # --- DIMENSIONAMENTO INDEPENDENTE POR QUALIDADE (REPIQUE / PADRAO / PREMIO) ---
     max_posicoes_simultaneas: int = 12
-    valor_trade_base_usd: float = float(os.getenv("VALOR_TRADE_FIXO_USD", "250.0"))
-    mult_repique: float = float(os.getenv("MULT_QUALIDADE_REPIQUE", "1.0"))
-    mult_padrao: float = float(os.getenv("MULT_QUALIDADE_PADRAO", "1.5"))
-    mult_premio: float = float(os.getenv("MULT_QUALIDADE_PREMIO", "2.0"))
-    # Teto opcional por trade (0 = sem teto extra além do saldo livre e exposição global)
-    valor_trade_max_usd: float = float(os.getenv("VALOR_TRADE_MAX_USD", "0.0"))
+    valor_trade_fixo_usd: float = float(os.getenv("VALOR_TRADE_FIXO_USD", "250.0"))
 
     timing_janela_min_seg: float = float(os.getenv("TIMING_JANELA_MIN_SEG", "1.0"))
     timing_janela_max_seg: float = float(os.getenv("TIMING_JANELA_MAX_SEG", "5.0"))
@@ -127,22 +121,26 @@ class Config:
     bypass_premio_sweep_mult: float = float(os.getenv("BYPASS_PREMIO_SWEEP_MULT", "2.9"))
     bypass_premio_ob_min: float = float(os.getenv("BYPASS_PREMIO_OB_MIN", "0.55"))
 
-    # --- MOTOR DE STOP LOSS (TOTALMENTE SEPARADO DA QUALIDADE DA ENTRADA) ---
     sl_folga_6h_decimal: float = float(os.getenv("SL_FOLGA_6H_DECIMAL", "0.20"))
-    sl_min_6h_pct: float = float(os.getenv("SL_MIN_6H_PCT", "0.025"))
-    sl_max_6h_pct: float = float(os.getenv("SL_MAX_6H_PCT", "0.040"))
-    sl_atr_mult: float = float(os.getenv("SL_ATR_MULT", "1.8"))
-    sl_atr_teto_pct: float = float(os.getenv("SL_ATR_TETO_PCT", "0.040"))
-    sl_expelir_3h_max_pct: float = float(os.getenv("SL_EXPELIR_3H_MAX_PCT", "0.080"))
+    sl_min_6h_pct: float = float(os.getenv("SL_MIN_6H_PCT", "0.008"))
+    sl_atr_mult: float = float(os.getenv("SL_ATR_MULT", "1.4"))
+    sl_atr_teto_pct: float = float(os.getenv("SL_ATR_TETO_PCT", "0.025"))
+    sl_teto_repique_largo_pct: float = float(os.getenv("SL_TETO_REPIQUE_LARGO_PCT", "0.025"))
+    sl_teto_padrao_largo_pct: float = float(os.getenv("SL_TETO_PADRAO_LARGO_PCT", "0.032"))
+    sl_teto_premio_largo_pct: float = float(os.getenv("SL_TETO_PREMIO_LARGO_PCT", "0.040"))
+    sl_expelir_3h_max_pct: float = float(os.getenv("SL_EXPELIR_3H_MAX_PCT", "0.065"))
     sl_expelir_ratio_3h: float = float(os.getenv("SL_EXPELIR_RATIO_3H", "2.2"))
     tp_tempo_min_seg: float = float(os.getenv("TP_TEMPO_MIN_SEG", "600.0"))
     tp_tempo_reavaliacao_seg: float = float(os.getenv("TP_TEMPO_REAVALIACAO_SEG", "300.0"))
 
-    parcial_stop_largo_gatilho_sl_pct: float = float(os.getenv("PARCIAL_STOP_LARGO_GATILHO_SL_PCT", "0.042"))
+    parcial_stop_largo_gatilho_sl_pct: float = float(os.getenv("PARCIAL_STOP_LARGO_GATILHO_SL_PCT", "0.025"))
     parcial_gatilhos_queda: tuple[tuple[float, float], ...] = (
-        (0.020, 0.35),
-        (0.035, 0.35),
+        (0.012, 0.35),
+        (0.022, 0.35),
     )
+
+    premio_sl_piso_pct: float = float(os.getenv("PREMIO_SL_PISO_PCT", "0.012"))
+    premio_sl_margem_extra_pct: float = float(os.getenv("PREMIO_SL_MARGEM_EXTRA_PCT", "0.002"))
 
     fluxo_queda_imb_max: float = float(os.getenv("FLUXO_QUEDA_IMB_MAX", "-0.12"))
     fluxo_queda_ob_max: float = float(os.getenv("FLUXO_QUEDA_OB_MAX", "-0.10"))
@@ -185,7 +183,7 @@ class Config:
 
     perda_global_max_pct: float = float(os.getenv("PERDA_GLOBAL_MAX_PCT", "0.04"))
     pausa_global_24h_seg: float = 86400.0
-    recompra_janela_24h_seg: float = float(os.getenv("RECOMPRA_JANELA_24H_SEG", "86400.0"))
+    recompra_janela_24h_seg: float = float(os.getenv("RECOMPRA_JANELA_24H_SEG", "1800.0"))
     max_perguntas_retorno_dias: int = 7
 
     banca_inicial: float = float(os.getenv("BANCA_INICIAL", "3000.0"))
@@ -242,8 +240,8 @@ class BotState:
             "reconexoes_watchdog": 0,
             "alerta_watchdog": "OK",
             "erros_db": 0,
-            "status": "Simulador WS | Mão por Qualidade (1.0x/1.5x/2.0x) | SL Independente",
-            "ultima_tier": "QUALIDADE",
+            "status": "Simulador WS 12x$250 | Bypass Unico | SL -0.8%..-4.0% | Recompra 30m",
+            "ultima_tier": "FIXO $250",
             "latencia": 0.0,
             "ram_pct": None,
             "top_gainers": [],
@@ -418,7 +416,7 @@ def obter_db() -> sqlite3.Connection:
         return conn
 
 
-def registrar_janela_recompra_24h(symbol: str, ts_venda: float | None = None) -> None:
+def registrar_janela_recompra_30m(symbol: str, ts_venda: float | None = None) -> None:
     now = time.time() if ts_venda is None else float(ts_venda)
     anterior = STATE.recompra_janelas_24h.get(symbol) or {}
     ciclos_anteriores = int(anterior.get("ciclos_concluidos", 0) or 0)
@@ -429,7 +427,7 @@ def registrar_janela_recompra_24h(symbol: str, ts_venda: float | None = None) ->
     }
 
 
-def consultar_modo_recompra_24h(symbol: str, agora_ts: float | None = None) -> tuple[bool, dict[str, Any] | None]:
+def consultar_modo_recompra_30m(symbol: str, agora_ts: float | None = None) -> tuple[bool, dict[str, Any] | None]:
     now = time.time() if agora_ts is None else float(agora_ts)
     info = STATE.recompra_janelas_24h.get(symbol)
     if not isinstance(info, dict):
@@ -546,16 +544,14 @@ def salvar_estado(forcar: bool = False) -> None:
                 "simulacao": CFG.modo_simulacao,
                 "multiplicador_investimento": CFG.multiplicador_investimento,
                 "max_carteiras": CFG.max_posicoes_simultaneas,
-                "valor_trade_base_usd": CFG.valor_trade_base_usd,
-                "dimensionamento_qualidade": {
-                    "REPIQUE": CFG.mult_repique,
-                    "PADRAO": CFG.mult_padrao,
-                    "PREMIO": CFG.mult_premio,
-                },
-                "sl_modo": "INDEPENDENTE_DA_QUALIDADE",
+                "valor_trade_fixo_usd": CFG.valor_trade_fixo_usd,
+                "modo_entrada": "APENAS_BYPASS",
+                "modo_tiers": "DESATIVADO_IGUAIS",
+                "modo_recuperacao": "DESATIVADO",
+                "sl_modo": "FAIXA_08_40_BYPASS_PARCIAL",
                 "sl_atr_mult": CFG.sl_atr_mult,
                 "sl_min_pct": CFG.sl_min_6h_pct,
-                "sl_max_pct": CFG.sl_atr_teto_pct,
+                "sl_max_pct": CFG.sl_teto_premio_largo_pct,
                 "sl_expelir_3h_max_pct": CFG.sl_expelir_3h_max_pct,
                 "tp_tempo_min_seg": CFG.tp_tempo_min_seg,
                 "tp_tempo_reavaliacao_seg": CFG.tp_tempo_reavaliacao_seg,
@@ -563,7 +559,7 @@ def salvar_estado(forcar: bool = False) -> None:
                 "vwap_bypass_max_pct": CFG.vwap_bypass_max_pct,
                 "atualizado_em": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "stats": STATE.stats,
-                "recompra_janela_24h_seg": CFG.recompra_janela_24h_seg,
+                "recompra_janela_seg": CFG.recompra_janela_24h_seg,
                 "recompra_janelas_24h": STATE.recompra_janelas_24h,
                 "posicoes_abertas_qtd": len(STATE.positions),
                 "positions": STATE.positions,
@@ -1090,7 +1086,7 @@ def registrar_periodo_moeda(symbol: str, preco: float, ind: dict[str, Any] | Non
 
 
 # ==============================================================================
-# 5. MÓDULO A: QUALIDADE & DIMENSIONAMENTO DE INVESTIMENTO
+# 5. REGRAS DE ENTRADA, BYPASS, SL E SAÍDAS
 # ==============================================================================
 def avaliar_bypass_perfis(md: dict[str, Any] | None, ind: dict[str, Any] | None = None, symbol: str | None = None, preco_atual: float = 0.0, vwap_atual: float = 0.0) -> dict[str, bool]:
     md, ind = md or {}, ind or {}
@@ -1124,92 +1120,58 @@ def avaliar_bypass_perfis(md: dict[str, Any] | None, ind: dict[str, Any] | None 
     }
 
 
-def calcular_score_qualidade_entrada(symbol: str, md: dict[str, Any], ind: dict[str, Any], preco_atual: float, vwap_atual: float) -> tuple[str, float, float]:
-    """
-    Classifica a qualidade da entrada (REPIQUE, PADRAO, PREMIO) com base nos critérios
-    do print (EMAs alinhadas/inclinadas, ADX, CVD/agressão, VWAP, order book e sem divergência severa)
-    e retorna (qualidade, score_0_100, multiplicador_investimento).
-    NÃO altera stop loss.
-    """
+def classificar_perfil_entrada(symbol: str, md: dict[str, Any], ind: dict[str, Any], motivo_timing: str, preco_atual: float, vwap_atual: float) -> str:
     bp = avaliar_bypass_perfis(md, ind, symbol=symbol, preco_atual=preco_atual, vwap_atual=vwap_atual)
-    buy_v, sell_v = float(md.get("buy", 0.0)), float(md.get("sell", 0.0))
-    cvd = buy_v - sell_v
-    agressao = (buy_v / (buy_v + sell_v)) if (buy_v + sell_v) > 0.0 else 0.5
-    ob_top5 = float(md.get("ob_pressao_top5", md.get("ob_pressao", 0.0)))
-    adx = float(ind.get("adx", 0.0))
-    ema7, ema21 = float(ind.get("ema7", preco_atual)), float(ind.get("ema21", preco_atual))
-    ema_alinhada = (
-        ema7 > 0.0 and ema21 > 0.0
-        and preco_atual >= ema7 >= ema21
-        and bool(ind.get("ema7_inclinada", False))
-        and bool(ind.get("ema21_inclinada", False))
-    )
-    vwap_ok = vwap_atual <= 0.0 or preco_atual >= vwap_atual
-    incerteza = float(md.get("book_incerteza", 0.0) or 0.0)
-    srsi_diag = str(ind.get("stoch_rsi_diag", "NEUTRO"))
-
-    score = 0.0
-    score += 20.0 if ema_alinhada else (10.0 if preco_atual >= ema7 else 0.0)
-    score += 20.0 if adx >= CFG.adx_minimo else (10.0 if adx >= CFG.adx_minimo * 0.85 else 0.0)
-    score += 15.0 if (cvd > 0.0 and agressao >= CFG.agressao_compra_min) else (5.0 if cvd > 0.0 else 0.0)
-    score += 15.0 if vwap_ok else 0.0
-    score += 15.0 if ob_top5 >= CFG.bypass_padrao_ob_min else (8.0 if ob_top5 >= CFG.timing_book_top5_min else 0.0)
-    score += 15.0 if (incerteza < 0.40 and srsi_diag != "EXAUSTAO_REATIVA") else (5.0 if incerteza < 0.70 else 0.0)
-
-    if bp["PREMIO"] and score >= 80.0:
-        return "PREMIO", score, CFG.mult_premio
-    if (bp["PADRAO"] or score >= 60.0) and not (srsi_diag == "REVERSAO_ALTA_REATIVA" and not ema_alinhada):
-        return "PADRAO", score, CFG.mult_padrao
-    return "REPIQUE", score, CFG.mult_repique
+    if bp["PREMIO"]:
+        return "PREMIO"
+    if bp["PADRAO"] or motivo_timing == "BYPASS_EXPLOSAO":
+        return "PADRAO"
+    return "REPIQUE"
 
 
-def calcular_valor_trade_por_qualidade(qualidade: str) -> tuple[float, float]:
-    mult_map = {
-        "REPIQUE": CFG.mult_repique,
-        "PADRAO": CFG.mult_padrao,
-        "PREMIO": CFG.mult_premio,
-    }
-    mult = float(mult_map.get(qualidade, CFG.mult_repique))
-    valor = CFG.valor_trade_base_usd * mult
-    if CFG.valor_trade_max_usd > 0.0:
-        valor = min(valor, CFG.valor_trade_max_usd)
-    return float(max(0.0, valor)), mult
-
-
-# ==============================================================================
-# 6. MÓDULO B: STOP LOSS, TRAILING, PARCIAIS E FECHAMENTO (INDEPENDENTE)
-# ==============================================================================
-def calcular_sl_atr_e_filtro_3h(symbol: str, preco_compra: float, ind: dict[str, Any]) -> tuple[float, float, bool]:
-    """
-    Motor de Stop Loss totalmente independente da qualidade (REPIQUE/PADRAO/PREMIO).
-    Usa apenas ATR / 6h / 3h e limites globais de risco.
-    """
+def calcular_sl_atr_e_filtro_3h(symbol: str, preco_compra: float, ind: dict[str, Any], perfil: str = "PADRAO", bypass_ok: bool = False) -> tuple[float, float, bool]:
     entry = max(float(preco_compra or 0.0), 1e-9)
     seed_3h = STATE.ohlcv_1h_3h_cache.get(symbol) or {}
     seed_5m = STATE.ohlcv_5m_binance_cache.get(symbol) or {}
     _, vol_3h_est, atr_pct = estimar_volatilidade_1h_3h_e_atr(symbol, entry, ind)
     atr_base_pct = max(atr_pct, float(seed_5m.get("atr_5m_pct", 0.0) or 0.0))
-
     if atr_base_pct > 0.0:
         sl_base_pct = atr_base_pct * CFG.sl_atr_mult
     else:
         min_6h = float((STATE.ohlcv_6h_cache.get(symbol) or {}).get("min_6h", 0.0) or 0.0)
         sl_base_pct = ((entry - min_6h) / entry) * (1.0 + CFG.sl_folga_6h_decimal) if (0.0 < min_6h < entry) else CFG.sl_min_6h_pct
 
-    teto_sl = max(CFG.sl_atr_teto_pct, CFG.sl_max_6h_pct)
-    sl_pct = float(np.clip(sl_base_pct, CFG.sl_min_6h_pct, teto_sl))
+    piso_geral = CFG.sl_min_6h_pct  # 0.8%
+    if perfil == "PREMIO" and bypass_ok:
+        teto_sl = CFG.sl_teto_premio_largo_pct  # 4.0%
+        piso_perfil = max(piso_geral, CFG.premio_sl_piso_pct)  # 1.2%
+        sl_calc = max(sl_base_pct, piso_perfil)
+        if sl_calc < teto_sl:
+            sl_calc = min(teto_sl, sl_calc + CFG.premio_sl_margem_extra_pct)
+        sl_pct = float(np.clip(sl_calc, piso_perfil, teto_sl))
+    elif perfil == "PADRAO" and bypass_ok:
+        teto_sl = CFG.sl_teto_padrao_largo_pct  # 3.2%
+        sl_pct = float(np.clip(sl_base_pct, piso_geral, teto_sl))
+    elif perfil == "REPIQUE" and bypass_ok:
+        teto_sl = CFG.sl_teto_repique_largo_pct  # 2.5%
+        sl_pct = float(np.clip(sl_base_pct, piso_geral, teto_sl))
+    else:
+        teto_sl = CFG.sl_atr_teto_pct  # 2.5%
+        sl_pct = float(np.clip(sl_base_pct, piso_geral, teto_sl))
 
     min_3h = float(seed_3h.get("min_3h", 0.0) or 0.0)
     vol_3h_pct = max(vol_3h_est, (entry - min_3h) / entry) if (0.0 < min_3h < entry) else vol_3h_est
-    expelir_sl = vol_3h_pct >= CFG.sl_expelir_3h_max_pct or (
-        vol_3h_pct > (sl_pct * CFG.sl_expelir_ratio_3h) and vol_3h_pct > teto_sl
-    )
+    if bypass_ok and perfil in ("PADRAO", "PREMIO"):
+        expelir_sl = vol_3h_pct >= max(CFG.sl_expelir_3h_max_pct, teto_sl * 1.6)
+    else:
+        expelir_sl = vol_3h_pct >= CFG.sl_expelir_3h_max_pct or (vol_3h_pct > (sl_pct * CFG.sl_expelir_ratio_3h) and vol_3h_pct > teto_sl)
     return sl_pct, float(vol_3h_pct), bool(expelir_sl)
 
 
 def validar_sinal_entrada(symbol: str, md: dict[str, Any], ind: dict[str, Any], preco_atual: float, vwap_atual: float, tem_outras_opcoes: bool = False) -> bool:
     bp = avaliar_bypass_perfis(md, ind, symbol=symbol, preco_atual=preco_atual, vwap_atual=vwap_atual)
-    bypass_forte = bool(bp["PADRAO"] or bp["PREMIO"])
+    if not any(bp.values()):
+        return False
     spread_pct = float(md.get("spread_pct", 0.0) or 0.0)
     if spread_pct > CFG.max_spread_entrada_pct:
         return False
@@ -1218,48 +1180,8 @@ def validar_sinal_entrada(symbol: str, md: dict[str, Any], ind: dict[str, Any], 
         return False
     buy_v, sell_v = float(md.get("buy", 0.0)), float(md.get("sell", 0.0))
     cvd = buy_v - sell_v
-    agressao_compra = (buy_v / (buy_v + sell_v)) if (buy_v + sell_v) > 0.0 else 0.5
     dist_vwap_pct = ((preco_atual - vwap_atual) / max(vwap_atual, 1e-9)) if vwap_atual > 0.0 else 0.0
-
-    if bypass_forte:
-        return bool(cvd > 0.0 and dist_vwap_pct <= CFG.vwap_bypass_max_pct)
-    if tem_outras_opcoes and float(md.get("sweep", 0.0)) < CFG.sweep_threshold * 1.1:
-        return False
-
-    var_1h_pct, var_3h_pct, _ = estimar_volatilidade_1h_3h_e_atr(symbol, preco_atual, ind)
-    if var_1h_pct < CFG.lateral_var_1h_min or var_3h_pct < CFG.lateral_var_3h_min:
-        return False
-    if not (cvd > 0.0 and agressao_compra >= CFG.agressao_compra_min and dist_vwap_pct <= CFG.vwap_dist_max_pct):
-        return False
-
-    sweep = float(md.get("sweep", 0.0))
-    ob_pressao = float(md.get("ob_pressao", 0.0))
-    ob_top5 = float(md.get("ob_pressao_top5", ob_pressao))
-    adx, rsi, stoch = float(ind.get("adx", 0.0)), float(ind.get("rsi", 50.0)), float(ind.get("stoch", 50.0))
-    stoch_rsi_k = float(ind.get("stoch_rsi_k", 50.0))
-    stoch_rsi_diag = str(ind.get("stoch_rsi_diag", "NEUTRO"))
-    p_di, m_di = float(ind.get("p_di", 0.0)), float(ind.get("m_di", 0.0))
-    ema7, ema21 = float(ind.get("ema7", preco_atual)), float(ind.get("ema21", preco_atual))
-    ema7_ok = ema7 > 0.0 and preco_atual >= ema7 and bool(ind.get("ema7_inclinada", False)) and float(ind.get("ema7_slope_pct", 0.0)) >= CFG.ema7_slope_min_pct
-    ema21_ok = ema21 <= 0.0 or (preco_atual >= ema21 and bool(ind.get("ema21_inclinada", False)) and float(ind.get("ema21_slope_pct", 0.0)) >= CFG.ema21_slope_min_pct)
-    vwap_ok = vwap_atual <= 0.0 or preco_atual >= vwap_atual
-    rsi_ok = rsi > 55.0 and (stoch_rsi_diag != "EXAUSTAO_REATIVA" or stoch_rsi_k < 92.0)
-
-    imb_faixa_acompanhada = (CFG.imbalance_faixa_min <= imb_atual < CFG.imbalance_ouro_min) and (vwap_ok and ema7_ok and rsi_ok)
-    if not (imb_faixa_acompanhada or imb_atual >= CFG.imbalance_ouro_min):
-        return False
-
-    return bool(
-        vwap_ok
-        and ema7_ok
-        and ema21_ok
-        and (adx >= CFG.adx_minimo and (p_di - m_di) >= CFG.di_spread_min_normal)
-        and sweep >= CFG.sweep_threshold
-        and rsi_ok
-        and stoch < 80.0
-        and ob_top5 >= CFG.ob_pressao_alta_min * 0.85
-        and ob_pressao >= CFG.ob_pressao_alta_min * 0.5
-    )
+    return bool(cvd > 0.0 and dist_vwap_pct <= CFG.vwap_bypass_max_pct)
 
 
 def analista_timing_entrada(symbol: str, bid: float, md: dict[str, Any], ind: dict[str, Any], vwap_atual: float, agora_mono: float) -> tuple[bool, str]:
@@ -1428,11 +1350,11 @@ def reanalisar_e_registrar_trade(symbol: str, pos: dict[str, Any], bid_saida: fl
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
-                    symbol, now, str(pos.get("qualidade", pos.get("perfil", "REPIQUE"))),
-                    entry, float(bid_saida), float(pos.get("valor_usd", CFG.valor_trade_base_usd)),
-                    float(pnl_usd), float(var_pct), float(pos.get("pico_pct", 0.0)),
-                    float(pos.get("sl_pct", CFG.sl_atr_teto_pct)), CFG.trailing_ativacao_fixa,
-                    float(pos.get("recuo_trailing_pct", CFG.trailing_recuo_base)), motivo, rapido_stop,
+                    symbol, now, str(pos.get("perfil", "PADRAO")), entry, float(bid_saida),
+                    float(pos.get("valor_usd", CFG.valor_trade_fixo_usd)), float(pnl_usd), float(var_pct),
+                    float(pos.get("pico_pct", 0.0)), float(pos.get("sl_pct", CFG.sl_atr_teto_pct)),
+                    CFG.trailing_ativacao_fixa, float(pos.get("recuo_trailing_pct", CFG.trailing_recuo_base)),
+                    motivo, rapido_stop,
                 ),
             )
             conn.commit()
@@ -1579,7 +1501,7 @@ async def executar_fechamento_posicao(symbol: str, pos: dict[str, Any], bid: flo
             STATE.stats["lucro_liq"] = float(STATE.stats.get("lucro_liq", 0.0) or 0.0) + pnl_usd
             param = reanalisar_e_registrar_trade(symbol, pos, bid, pnl_usd, motivo)
             registrar_cooldown_venda(symbol, param.get("lockdown_seg", 900.0), param.get("tipo_cd", "LOCK"))
-            registrar_janela_recompra_24h(symbol, agora_ts)
+            registrar_janela_recompra_30m(symbol, agora_ts)
             STATE.stats["ultima_venda"] = f"{symbol} ({motivo}) ${pnl_usd:+.2f} @ {formatar_preco(bid)} [{origem_preco}]"
             STATE.stats["ts_ultima_venda"] = agora_ts
         STATE.positions.pop(symbol, None)
@@ -1612,7 +1534,7 @@ async def varrer_saidas_posicoes(agora_mono: float, agora_ts: float, via_watchdo
 
 
 # ==============================================================================
-# 7. STREAMS WS, WATCHERS E SUPERVISOR
+# 6. STREAMS WS, WATCHERS E SUPERVISOR
 # ==============================================================================
 def criar_exchange() -> Any:
     params: dict[str, Any] = {
@@ -1802,7 +1724,7 @@ async def start_watcher(exchange: Any, symbol: str) -> None:
 
 
 # ==============================================================================
-# 8. TELEGRAM, TRAVA GLOBAL, PAINEL E WATCHDOG
+# 7. TELEGRAM, TRAVA GLOBAL, PAINEL E WATCHDOG
 # ==============================================================================
 def _registrar_chat_id(chat_id: Any) -> None:
     if chat_id:
@@ -2052,7 +1974,7 @@ async def market_supervisor(exchange: Any, iniciar_tickers: bool = True) -> None
 
             if len(STATE.positions) >= CFG.max_posicoes_simultaneas:
                 bloqueio_ciclo = f"SEM_VAGA ({len(STATE.positions)}/{CFG.max_posicoes_simultaneas})"
-            elif saldo_disponivel_composto() < CFG.valor_trade_base_usd:
+            elif saldo_disponivel_composto() < CFG.valor_trade_fixo_usd:
                 bloqueio_ciclo = f"SEM_SALDO_LIVRE (${saldo_disponivel_composto():.2f})"
 
             for symbol in list(STATE.active_workers.keys()):
@@ -2087,26 +2009,23 @@ async def market_supervisor(exchange: Any, iniciar_tickers: bool = True) -> None
 
                 tem_outras_opcoes = True
                 timing_ok, motivo_timing = analista_timing_entrada(symbol, bid, md, ind, vwap_atual, agora_mono)
+                perfil_entrada = classificar_perfil_entrada(symbol, md, ind, motivo_timing, bid, vwap_atual)
+                bypass_perfis = avaliar_bypass_perfis(md, ind, symbol=symbol, preco_atual=bid, vwap_atual=vwap_atual)
+                bypass_ok = bool(bypass_perfis.get(perfil_entrada, False))
 
-                # 1) Qualidade & valor do investimento (independente do SL)
-                qualidade_entrada, score_qualidade, mult_qualidade = calcular_score_qualidade_entrada(
-                    symbol, md, ind, bid, vwap_atual
-                )
-                valor_usd, mult_qualidade = calcular_valor_trade_por_qualidade(qualidade_entrada)
-
-                # 2) Stop Loss (independente da qualidade)
-                sl_pct, vol_3h_pct, expelir_sl = calcular_sl_atr_e_filtro_3h(symbol, bid, ind)
+                sl_pct, vol_3h_pct, expelir_sl = calcular_sl_atr_e_filtro_3h(symbol, bid, ind, perfil=perfil_entrada, bypass_ok=bypass_ok)
                 if expelir_sl:
                     bloqueio_ciclo = f"FILTRO_3H ({symbol} {vol_3h_pct * 100:.2f}%)"
                     continue
 
+                valor_usd = CFG.valor_trade_fixo_usd
                 srsi_diag = str(ind.get("stoch_rsi_diag", "NEUTRO"))
                 alertas_book = ",".join(md.get("book_alertas") or [])
                 if moeda_propicia_encontrada == "Nenhuma no momento":
                     bk_txt = f" | BK[{alertas_book}]" if alertas_book else ""
+                    bp_tag = "BP:OK" if bypass_ok else "BP:NO"
                     moeda_propicia_encontrada = (
-                        f"{symbol} [{qualidade_entrada} {mult_qualidade:.1f}x Q={score_qualidade:.0f} "
-                        f"| SL=-{sl_pct * 100:.2f}%] ${valor_usd:.2f} "
+                        f"{symbol} [{perfil_entrada} {bp_tag} SL=-{sl_pct * 100:.2f}%] ${valor_usd:.2f} "
                         f"| {motivo_timing} | {srsi_diag} | RSI {float(ind.get('rsi', 50.0)):.0f} "
                         f"| V3h {vol_3h_pct * 100:.2f}%{bk_txt}"
                     )
@@ -2115,20 +2034,18 @@ async def market_supervisor(exchange: Any, iniciar_tickers: bool = True) -> None
                     bloqueio_ciclo = bloqueio_ciclo or f"TIMING ({symbol}:{motivo_timing})"
                     continue
 
-                livre = saldo_disponivel_composto()
-                if (CFG.max_posicoes_simultaneas - len(STATE.positions)) > 0 and symbol not in STATE.positions and livre >= valor_usd:
-                    modo_recompra_24h, info_recompra = consultar_modo_recompra_24h(symbol, agora_ts)
-                    modo_entrada = "RECOMPRA_24H" if modo_recompra_24h else "COMPRA_NORMAL"
-                    restante_recompra_h = max(0.0, (float((info_recompra or {}).get("ate", 0.0)) - agora_ts) / 3600.0) if modo_recompra_24h else 0.0
+                if (CFG.max_posicoes_simultaneas - len(STATE.positions)) > 0 and symbol not in STATE.positions and saldo_disponivel_composto() >= valor_usd:
+                    modo_recompra_30m, info_recompra = consultar_modo_recompra_30m(symbol, agora_ts)
+                    modo_entrada = "RECOMPRA_30M" if modo_recompra_30m else "BYPASS_COMPRA"
+                    restante_recompra_m = max(0.0, (float((info_recompra or {}).get("ate", 0.0)) - agora_ts) / 60.0) if modo_recompra_30m else 0.0
                     STATE.positions[symbol] = {
-                        "tier": qualidade_entrada,
-                        "qualidade": qualidade_entrada,
-                        "qualidade_score": score_qualidade,
-                        "mult_qualidade": mult_qualidade,
+                        "tier": "FIXO",
                         "modo_entrada": modo_entrada,
-                        "recompra_24h_ativa": modo_recompra_24h,
-                        "recompra_ate_ts": float((info_recompra or {}).get("ate", 0.0)) if modo_recompra_24h else 0.0,
-                        "perfil": qualidade_entrada,
+                        "recompra_24h_ativa": modo_recompra_30m,
+                        "recompra_ate_ts": float((info_recompra or {}).get("ate", 0.0)) if modo_recompra_30m else 0.0,
+                        "perfil": perfil_entrada,
+                        "bypass_ok": bypass_ok,
+                        "premium": perfil_entrada == "PREMIO",
                         "ultimo_bid_eval": bid,
                         "timing_motivo": motivo_timing,
                         "entry": bid,
@@ -2163,16 +2080,10 @@ async def market_supervisor(exchange: Any, iniciar_tickers: bool = True) -> None
                     STATE.stats["compras_total"] = int(STATE.stats.get("compras_total", 0)) + 1
                     STATE.stats["volume_comprado_usd"] = float(STATE.stats.get("volume_comprado_usd", 0.0)) + valor_usd
                     STATE.stats["ts_ultima_compra"] = agora_ts
-                    tag_modo = f"{modo_entrada} {restante_recompra_h:.1f}h" if modo_recompra_24h else modo_entrada
-                    STATE.stats["ultima_compra"] = (
-                        f"#{STATE.stats['compras_total']} {symbol} [{modo_entrada} | {qualidade_entrada} {mult_qualidade:.1f}x "
-                        f"Q={score_qualidade:.0f} | SL=-{sl_pct * 100:.2f}%] ${valor_usd:.2f} @ {formatar_preco(bid)} ({motivo_timing})"
-                    )
-                    STATE.stats["ultima_tier"] = f"{qualidade_entrada} {mult_qualidade:.1f}x (${valor_usd:.2f})"
-                    STATE.stats["status"] = (
-                        f"[SIM] Comprado [{tag_modo} | {qualidade_entrada} {mult_qualidade:.1f}x | SL=-{sl_pct * 100:.2f}%] "
-                        f"{symbol} @ {formatar_preco(bid)} ({len(STATE.positions)}/{CFG.max_posicoes_simultaneas})"
-                    )
+                    tag_modo = f"{modo_entrada} {restante_recompra_m:.0f}m" if modo_recompra_30m else modo_entrada
+                    STATE.stats["ultima_compra"] = f"#{STATE.stats['compras_total']} {symbol} [{modo_entrada} | {perfil_entrada} SL=-{sl_pct * 100:.2f}%] ${valor_usd:.2f} @ {formatar_preco(bid)} ({motivo_timing} | V3h {vol_3h_pct * 100:.2f}%)"
+                    STATE.stats["ultima_tier"] = f"{tag_modo} | {perfil_entrada} SL=-{sl_pct * 100:.2f}% (${valor_usd:.2f})"
+                    STATE.stats["status"] = f"[SIM] Comprado [{tag_modo} | {perfil_entrada} SL=-{sl_pct * 100:.2f}%] {symbol} @ {formatar_preco(bid)} | {motivo_timing} ({len(STATE.positions)}/{CFG.max_posicoes_simultaneas})"
                     salvar_estado(forcar=True)
 
             if bloqueio_ciclo:
@@ -2329,8 +2240,8 @@ def montar_relatorio_telegram() -> str:
         qtd_per = qtd_dna = qtd_tr = 0
 
     return (
-        f"📊 <b>STATUS DO ROBÔ</b> [SIM WS base ${CFG.valor_trade_base_usd:.0f} | "
-        f"Q: {CFG.mult_repique:.1f}x/{CFG.mult_padrao:.1f}x/{CFG.mult_premio:.1f}x | TAXA {CFG.taxa_binance_total * 100:.3f}%]\n"
+        f"📊 <b>STATUS DO ROBÔ</b> [SIM WS 12x${CFG.valor_trade_fixo_usd:.0f} | "
+        f"{CFG.multiplicador_investimento:.0f}x | TAXA {CFG.taxa_binance_total * 100:.3f}%]\n"
         f"💓 <b>Pulso:</b> {pulso_txt} | ⚡ {float(STATE.stats.get('latencia', 0.0)):.0f}ms | DB err: {STATE.stats.get('erros_db', 0)}\n"
         f"🐕 <b>Watchdog:</b> {STATE.stats.get('alerta_watchdog', 'ATIVO')} (há {wd_idade} | rec: {STATE.stats.get('reconexoes_watchdog', 0)}) | "
         f"🛑 <b>PR {CFG.perda_global_max_pct * 100:.0f}%:</b> {pausa_txt}\n"
@@ -2343,11 +2254,11 @@ def montar_relatorio_telegram() -> str:
         f"💹 <b>Juros Compostos:</b> {comp['fator_banca']:.4f}x | <b>Dia:</b> {comp['lucro_dia_pct']:+.2f}% | "
         f"<b>1 Ano:</b> ${comp['previsao_1_ano_usd']:+,.2f}\n"
         f"🗄️ <b>DB 3D:</b> {qtd_per} per. | {qtd_dna} DNA5m | {qtd_tr} trades\n"
-        f"♻️ <b>Recompra 24h:</b> {len([s for s in STATE.recompra_janelas_24h if consultar_modo_recompra_24h(s, now_ts)[0]])} ativas | <b>Expira:</b> 24h após venda\n"
-        f"📏 <b>Mão por Qualidade:</b> REPIQUE {CFG.mult_repique:.1f}x | PADRAO {CFG.mult_padrao:.1f}x | PREMIO {CFG.mult_premio:.1f}x\n"
+        f"♻️ <b>Recompra 30m:</b> {len([s for s in STATE.recompra_janelas_24h if consultar_modo_recompra_30m(s, now_ts)[0]])} ativas | <b>Expira:</b> {CFG.recompra_janela_24h_seg / 60:.0f}m após venda\n"
+        f"📏 <b>Mão:</b> Fixa ${CFG.valor_trade_fixo_usd:.2f} (APENAS BYPASS) | <b>Perfis:</b> PREMIO/REPIQUE/PADRAO\n"
         f"⏱️ <b>TP Tempo:</b> 1ª {CFG.tp_tempo_min_seg / 60:.0f}m, depois cada {CFG.tp_tempo_reavaliacao_seg / 60:.0f}m (&gt;={CFG.taxa_binance_total * 100:.2f}%)\n"
         f"🚀 <b>Bypass:</b> VWAP &lt;={CFG.vwap_bypass_max_pct * 100:.1f}%\n"
-        f"🛡️ <b>SL (independente):</b> ATR/6h até -{CFG.sl_atr_teto_pct * 100:.1f}% | <b>Parciais:</b> -2.0% / -3.5% (fluxo)\n"
+        f"🛡️ <b>SL Faixa:</b> -{CFG.sl_min_6h_pct * 100:.1f}% a -{CFG.sl_teto_premio_largo_pct * 100:.1f}% | <b>Parciais:</b> -1.2% / -2.2% (fluxo)\n"
         f"⚖️ <b>Embalo/Book/sRSI:</b> {_resumo_imbalance_watchers(4)}\n"
         f"✅ <b>Propícia:</b> {STATE.stats.get('moeda_propicia', 'Nenhuma no momento')}\n"
         f"🚧 <b>Bloqueio:</b> {STATE.stats.get('ultimo_bloqueio_compra', 'Nenhum')}\n"
