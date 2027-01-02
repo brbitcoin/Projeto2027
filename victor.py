@@ -44,14 +44,15 @@ TELEGRAM_BOT_URL = os.getenv("TELEGRAM_BOT_URL", "https://t.me/Sniperv13_bot").s
 ARQUIVO_ESTADO = os.getenv("ARQUIVO_ESTADO", "estado_bot.json")
 PASTA_REGISTROS = os.getenv("PASTA_REGISTROS", "dados_3d")
 ARQUIVO_DB_3D = os.getenv("ARQUIVO_DB_3D", os.path.join(PASTA_REGISTROS, "inteligencia_3d.db"))
-ARQUIVO_IA_NUCLEO = os.getenv("ARQUIVO_IA_NUCLEO", os.path.join(PASTA_REGISTROS, "ia_nucleo_leve.json"))
+ARQUIVO_IA_MLP = os.getenv("ARQUIVO_IA_MLP", os.path.join(PASTA_REGISTROS, "ia_nucleo_mlp.json"))
 INSTANCIA_ID = os.getenv("INSTANCIA_ID") or f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:4]}"
 
-# IA Estatística / Online (não-LLM)
-IA_AMOSTRAS_LEITURA = int(os.getenv("IA_AMOSTRAS_LEITURA", "35"))
-IA_AMOSTRAS_FORCA = int(os.getenv("IA_AMOSTRAS_FORCA", "90"))
-IA_LR = float(os.getenv("IA_LR", "0.08"))
-IA_L2 = float(os.getenv("IA_L2", "0.001"))
+# IA MLP leve (NumPy, 3 cabeças: continuação alta, reversão, entrada ruim)
+IA_MLP_HIDDEN = int(os.getenv("IA_MLP_HIDDEN", "16"))
+IA_MLP_LR = float(os.getenv("IA_MLP_LR", "0.03"))
+IA_MLP_L2 = float(os.getenv("IA_MLP_L2", "0.0005"))
+IA_AMOSTRAS_LEITURA = int(os.getenv("IA_AMOSTRAS_LEITURA", "60"))
+IA_AMOSTRAS_FORCA = int(os.getenv("IA_AMOSTRAS_FORCA", "120"))
 
 JANELA_HISTORICO_3D_SEG = 3 * 86400.0
 INTERVALO_LIMPEZA_HORA_SEG = 3600.0
@@ -248,6 +249,7 @@ stats = {
     "ia_modo_forcado": "AUTO",
     "ia_modo_efetivo": "SOMBRA",
     "ia_prob_ultima": 0.5,
+    "ia_probs_3_ultima": {"continuacao": 0.33, "reversao": 0.33, "entrada_ruim": 0.34},
 }
 market_data, price_history, active_workers, indicators_cache = {}, {}, {}, {}
 cooldowns = {}
@@ -277,34 +279,23 @@ _telegram_app = None
 _chat_ids_conhecidos = set()
 _venda_lock = asyncio.Lock()
 
+# --- NÚCLEO MLP LEVE (3 CLASSIFICAÇÕES DO PRINT) ---
 IA_FEATURE_NAMES = (
     "bias",
-    "imb",
+    "imb_book",
     "ob_top5",
     "cvd_norm",
+    "agressao_norm",
+    "sweep_norm",
     "adx_norm",
-    "rsi_norm",
-    "srsi_norm",
+    "dist_vwap_norm",
+    "atr_norm",
     "vol_3h_norm",
+    "momentum_norm",
     "book_inc",
-    "bypass_ok",
 )
-
-ia_nucleo = {
-    "versao": "v1",
-    "pesos": [0.0] * len(IA_FEATURE_NAMES),
-    "amostras": 0,
-    "acertos": 0,
-    "brier_soma": 0.0,
-    "modo_auto": "SOMBRA",
-    "atualizado_em": "",
-}
-_ia_carregada = False
-
-
-def _sigmoid(x):
-    xc = float(np.clip(x, -12.0, 12.0))
-    return 1.0 / (1.0 + np.exp(-xc))
+IA_NUM_IN = len(IA_FEATURE_NAMES)
+IA_NUM_OUT = 3  # 0: continuacao_alta, 1: reversao, 2: entrada_ruim
 
 
 def _garantir_pasta():
@@ -321,48 +312,100 @@ def _escrever_json_atomico(caminho, payload):
     os.replace(tmp_path, caminho)
 
 
-def carregar_ia_nucleo():
-    global _ia_carregada
-    if _ia_carregada:
-        return ia_nucleo
-    _ia_carregada = True
+def _softmax3(z):
+    z_arr = np.asarray(z, dtype=np.float32)
+    z_shift = z_arr - np.max(z_arr)
+    exp_z = np.exp(np.clip(z_shift, -12.0, 12.0))
+    soma = max(float(np.sum(exp_z)), 1e-9)
+    return (exp_z / soma).astype(np.float32)
+
+
+def _mlp_init_pesos(n_in=IA_NUM_IN, n_h=IA_MLP_HIDDEN, n_out=IA_NUM_OUT):
+    rng = np.random.default_rng(42)
+    w1 = (rng.normal(0.0, np.sqrt(1.0 / max(n_in, 1)), size=(n_in, n_h)) * 0.25).astype(np.float32)
+    b1 = np.zeros((n_h,), dtype=np.float32)
+    w2 = (rng.normal(0.0, np.sqrt(1.0 / max(n_h, 1)), size=(n_h, n_out)) * 0.25).astype(np.float32)
+    b2 = np.zeros((n_out,), dtype=np.float32)
+    return {"w1": w1, "b1": b1, "w2": w2, "b2": b2}
+
+
+ia_mlp = {
+    "versao": "mlp_v1",
+    "hidden": IA_MLP_HIDDEN,
+    "pesos": _mlp_init_pesos(),
+    "amostras": 0,
+    "acertos": 0,
+    "brier_soma": 0.0,
+    "modo_auto": "SOMBRA",
+    "atualizado_em": "",
+}
+_ia_mlp_carregada = False
+
+
+def carregar_ia_mlp():
+    global _ia_mlp_carregada
+    if _ia_mlp_carregada:
+        return ia_mlp
+    _ia_mlp_carregada = True
     try:
-        if os.path.exists(ARQUIVO_IA_NUCLEO):
-            with open(ARQUIVO_IA_NUCLEO, "r", encoding="utf-8") as f:
+        if os.path.exists(ARQUIVO_IA_MLP):
+            with open(ARQUIVO_IA_MLP, "r", encoding="utf-8") as f:
                 data = json.load(f)
             if isinstance(data, dict):
-                pesos = data.get("pesos")
-                if isinstance(pesos, list) and len(pesos) == len(IA_FEATURE_NAMES):
-                    ia_nucleo["pesos"] = [float(x or 0.0) for x in pesos]
-                ia_nucleo["amostras"] = int(data.get("amostras", 0) or 0)
-                ia_nucleo["acertos"] = int(data.get("acertos", 0) or 0)
-                ia_nucleo["brier_soma"] = float(data.get("brier_soma", 0.0) or 0.0)
+                p = data.get("pesos") or {}
+                w1 = np.asarray(p.get("w1", []), dtype=np.float32)
+                b1 = np.asarray(p.get("b1", []), dtype=np.float32)
+                w2 = np.asarray(p.get("w2", []), dtype=np.float32)
+                b2 = np.asarray(p.get("b2", []), dtype=np.float32)
+                if (
+                    w1.shape == (IA_NUM_IN, IA_MLP_HIDDEN)
+                    and b1.shape == (IA_MLP_HIDDEN,)
+                    and w2.shape == (IA_MLP_HIDDEN, IA_NUM_OUT)
+                    and b2.shape == (IA_NUM_OUT,)
+                ):
+                    ia_mlp["pesos"] = {"w1": w1, "b1": b1, "w2": w2, "b2": b2}
+                ia_mlp["amostras"] = int(data.get("amostras", 0) or 0)
+                ia_mlp["acertos"] = int(data.get("acertos", 0) or 0)
+                ia_mlp["brier_soma"] = float(data.get("brier_soma", 0.0) or 0.0)
                 modo = str(data.get("modo_auto", "SOMBRA") or "SOMBRA").upper()
                 if modo in ("SOMBRA", "LEITURA", "FORCA"):
-                    ia_nucleo["modo_auto"] = modo
+                    ia_mlp["modo_auto"] = modo
     except Exception:
         pass
-    return ia_nucleo
+    return ia_mlp
 
 
-def salvar_ia_nucleo():
+def salvar_ia_mlp():
     try:
         _garantir_pasta()
+        p = ia_mlp["pesos"]
         payload = {
-            **ia_nucleo,
+            "versao": ia_mlp["versao"],
+            "hidden": IA_MLP_HIDDEN,
             "features": list(IA_FEATURE_NAMES),
+            "classes": ["continuacao_alta", "reversao", "entrada_ruim"],
+            "pesos": {
+                "w1": p["w1"].tolist(),
+                "b1": p["b1"].tolist(),
+                "w2": p["w2"].tolist(),
+                "b2": p["b2"].tolist(),
+            },
+            "amostras": int(ia_mlp["amostras"]),
+            "acertos": int(ia_mlp["acertos"]),
+            "brier_soma": float(ia_mlp["brier_soma"]),
+            "modo_auto": ia_mlp["modo_auto"],
             "atualizado_em": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
-        _escrever_json_atomico(ARQUIVO_IA_NUCLEO, payload)
+        _escrever_json_atomico(ARQUIVO_IA_MLP, payload)
     except Exception:
         pass
 
 
 def ia_metricas():
-    carregar_ia_nucleo()
-    n = int(ia_nucleo.get("amostras", 0) or 0)
-    acc = (float(ia_nucleo.get("acertos", 0)) / n * 100.0) if n > 0 else 0.0
-    brier = (float(ia_nucleo.get("brier_soma", 0.0)) / n) if n > 0 else 0.250
+    carregar_ia_mlp()
+    n = int(ia_mlp.get("amostras", 0) or 0)
+    acc = (float(ia_mlp.get("acertos", 0)) / n * 100.0) if n > 0 else 0.0
+    brier = (float(ia_mlp.get("brier_soma", 0.0)) / n) if n > 0 else 0.250
     tot_bot = int(stats.get("win", 0)) + int(stats.get("loss", 0))
     base_acc = (int(stats.get("win", 0)) / tot_bot * 100.0) if tot_bot > 0 else 50.0
     pronta = bool(n >= IA_AMOSTRAS_LEITURA and brier <= 0.26 and acc >= (base_acc + 3.0))
@@ -375,7 +418,7 @@ def ia_modo_atual():
         stats["ia_modo_efetivo"] = forcado
         return forcado
     n, acc, brier, base_acc, _ = ia_metricas()
-    modo_auto = str(ia_nucleo.get("modo_auto", "SOMBRA") or "SOMBRA").upper()
+    modo_auto = str(ia_mlp.get("modo_auto", "SOMBRA") or "SOMBRA").upper()
     if modo_auto == "FORCA" and acc < (base_acc - 2.0):
         modo_auto = "LEITURA"
     if n >= IA_AMOSTRAS_FORCA and acc >= (base_acc + 6.0) and brier <= 0.23:
@@ -383,49 +426,81 @@ def ia_modo_atual():
     elif n >= IA_AMOSTRAS_LEITURA and acc >= (base_acc + 3.0) and brier <= 0.26:
         if modo_auto != "FORCA":
             modo_auto = "LEITURA"
-    ia_nucleo["modo_auto"] = modo_auto
+    ia_mlp["modo_auto"] = modo_auto
     stats["ia_modo_efetivo"] = modo_auto
     return modo_auto
 
 
-def _ia_extrair_features(md, ind, vol_3h_pct=0.0, bypass_ok=False):
+def _mlp_extrair_features(md, ind, preco_atual=0.0, vwap_atual=0.0, vol_3h_pct=0.0):
     md, ind = md or {}, ind or {}
     buy_v = float(md.get("buy", 0.0) or 0.0)
     sell_v = float(md.get("sell", 0.0) or 0.0)
-    cvd_norm = float(np.clip((buy_v - sell_v) / max(buy_v + sell_v, 1.0), -1.0, 1.0))
-    imb = float(np.clip(ind.get("imbalance", md.get("imbalance", 0.0)), -1.0, 1.0))
-    ob_top5 = float(np.clip(md.get("ob_pressao_top5", md.get("ob_pressao", 0.0)), -1.0, 1.0))
+    tot_v = max(buy_v + sell_v, 1e-9)
+    cvd_norm = float(np.clip((buy_v - sell_v) / tot_v, -1.0, 1.0))
+    agressao_norm = float(np.clip(((buy_v / tot_v) - 0.5) * 2.0, -1.0, 1.0))
+    imb_book = float(np.clip(md.get("ob_pressao", ind.get("imbalance", 0.0)), -1.0, 1.0))
+    ob_top5 = float(np.clip(md.get("ob_pressao_top5", imb_book), -1.0, 1.0))
+    sweep_norm = float(np.clip(float(md.get("sweep", 0.0)) / max(SWEEP_THRESHOLD * 3.0, 1.0), 0.0, 1.5))
     adx_norm = float(np.clip(float(ind.get("adx", 0.0)) / 60.0, 0.0, 1.5))
-    rsi_norm = float(np.clip((float(ind.get("rsi", 50.0)) - 50.0) / 50.0, -1.0, 1.0))
-    srsi_norm = float(np.clip((float(ind.get("stoch_rsi_k", 50.0)) - 50.0) / 50.0, -1.0, 1.0))
+    vwap_ref = float(vwap_atual or md.get("vwap", 0.0) or 0.0)
+    preco_ref = float(preco_atual or vwap_ref or 0.0)
+    dist_vwap_norm = (
+        float(np.clip(((preco_ref - vwap_ref) / max(vwap_ref, 1e-9)) / 0.04, -1.5, 1.5))
+        if (preco_ref > 0.0 and vwap_ref > 0.0)
+        else 0.0
+    )
+    atr_pct = float(ind.get("atr", 0.0)) / max(preco_ref, 1e-9) if preco_ref > 0.0 else 0.0
+    atr_norm = float(np.clip(atr_pct / 0.025, 0.0, 1.5))
     vol_3h_norm = float(np.clip(float(vol_3h_pct or 0.0) / 0.06, 0.0, 1.5))
+    srsi_k = float(ind.get("stoch_rsi_k", 50.0))
+    rsi_v = float(ind.get("rsi", 50.0))
+    momentum_norm = float(np.clip(((0.6 * srsi_k + 0.4 * rsi_v) - 50.0) / 50.0, -1.0, 1.0))
     book_inc = float(np.clip(md.get("book_incerteza", 0.0), 0.0, 1.0))
     return [
         1.0,
-        imb,
+        imb_book,
         ob_top5,
         cvd_norm,
+        agressao_norm,
+        sweep_norm,
         adx_norm,
-        rsi_norm,
-        srsi_norm,
+        dist_vwap_norm,
+        atr_norm,
         vol_3h_norm,
+        momentum_norm,
         book_inc,
-        1.0 if bypass_ok else 0.0,
     ]
 
 
-def ia_avaliar_entrada(symbol, md, ind, vol_3h_pct=0.0, bypass_ok=False):
-    carregar_ia_nucleo()
-    feats = _ia_extrair_features(md, ind, vol_3h_pct=vol_3h_pct, bypass_ok=bypass_ok)
-    pesos = ia_nucleo["pesos"]
-    score = sum(float(w) * float(x) for w, x in zip(pesos, feats))
-    prob = float(np.clip(_sigmoid(score), 0.05, 0.95))
+def _mlp_forward(x):
+    p = ia_mlp["pesos"]
+    z1 = x @ p["w1"] + p["b1"]
+    h1 = np.tanh(z1)
+    z2 = h1 @ p["w2"] + p["b2"]
+    probs = _softmax3(z2)
+    return probs, h1
+
+
+def ia_avaliar_entrada(symbol, md, ind, preco_atual=0.0, vwap_atual=0.0, vol_3h_pct=0.0):
+    carregar_ia_mlp()
+    feats = _mlp_extrair_features(md, ind, preco_atual=preco_atual, vwap_atual=vwap_atual, vol_3h_pct=vol_3h_pct)
+    x = np.asarray(feats, dtype=np.float32)
+    probs, _ = _mlp_forward(x)
+    p_cont, p_rev, p_ruim = float(probs[0]), float(probs[1]), float(probs[2])
+    prob_efetiva = float(np.clip(p_cont * (1.0 - 0.65 * p_ruim) - 0.25 * p_rev + 0.5, 0.05, 0.95))
+
+    stats["ia_prob_ultima"] = prob_efetiva
+    stats["ia_probs_3_ultima"] = {
+        "continuacao": round(p_cont, 3),
+        "reversao": round(p_rev, 3),
+        "entrada_ruim": round(p_ruim, 3),
+    }
+
     modo = ia_modo_atual()
-    stats["ia_prob_ultima"] = prob
     fator_mao = 1.0
     if modo == "FORCA":
-        fator_mao = float(np.clip(0.90 + (prob - 0.50) * 0.40, 0.90, 1.10))
-    return prob, modo, fator_mao, feats
+        fator_mao = float(np.clip(0.90 + (prob_efetiva - 0.50) * 0.40, 0.90, 1.10))
+    return prob_efetiva, probs, modo, fator_mao, feats
 
 
 def ia_avaliar_trailing_e_protecao(symbol, pos, bid):
@@ -434,43 +509,62 @@ def ia_avaliar_trailing_e_protecao(symbol, pos, bid):
     ind = indicators_cache.get(symbol) or {}
     imb = float(ind.get("imbalance", md.get("imbalance", 0.0)))
     ob_top5 = float(md.get("ob_pressao_top5", md.get("ob_pressao", 0.0)))
-    prob = float(pos.get("ia_prob_entrada", 0.5) or 0.5)
-    aperta_trail = bool(modo == "FORCA" and prob < 0.45 and imb < -0.15 and ob_top5 < -0.10)
-    return {
-        "modo": modo,
-        "aperta_trail": aperta_trail,
-        "fator_recuo": 0.75 if aperta_trail else 1.0,
-    }
+    probs_3 = pos.get("ia_probs_3_entrada") or [0.33, 0.33, 0.34]
+    p_rev, p_ruim = float(probs_3[1]), float(probs_3[2])
+    aperta_trail = bool(modo == "FORCA" and (p_rev + p_ruim) > 0.72 and imb < -0.15 and ob_top5 < -0.10)
+    return {"modo": modo, "aperta_trail": aperta_trail, "fator_recuo": 0.75 if aperta_trail else 1.0}
 
 
-def ia_aprender_no_fechamento(symbol, pos, pnl_usd):
-    carregar_ia_nucleo()
+def ia_aprender_no_fechamento(symbol, pos, pnl_usd, motivo=""):
+    carregar_ia_mlp()
     feats = pos.get("ia_features")
-    if not isinstance(feats, list) or len(feats) != len(IA_FEATURE_NAMES):
+    if not isinstance(feats, list) or len(feats) != IA_NUM_IN:
         md = market_data.get(symbol) or {}
         ind = indicators_cache.get(symbol) or {}
-        feats = _ia_extrair_features(
+        feats = _mlp_extrair_features(
             md,
             ind,
+            preco_atual=float(pos.get("entry", 0.0) or 0.0),
+            vwap_atual=float(pos.get("vwap_entrada", 0.0) or 0.0),
             vol_3h_pct=float(pos.get("vol_3h_entrada_pct", 0.0) or 0.0),
-            bypass_ok=bool(pos.get("bypass_ok", False)),
         )
-    prob = float(np.clip(pos.get("ia_prob_entrada", 0.5) or 0.5, 0.01, 0.99))
-    y = 1.0 if float(pnl_usd or 0.0) > 0.0 else 0.0
-    erro = y - prob
+    x = np.asarray(feats, dtype=np.float32)
+    probs, h1 = _mlp_forward(x)
 
-    pesos = ia_nucleo["pesos"]
-    for i in range(len(pesos)):
-        grad = erro * float(feats[i]) - IA_L2 * float(pesos[i])
-        pesos[i] = float(np.clip(float(pesos[i]) + IA_LR * grad, -3.0, 3.0))
+    pnl_f = float(pnl_usd or 0.0)
+    if pnl_f > 0.0:
+        alvo_idx = 0  # continuacao_alta
+    elif "REVERSAO" in str(motivo).upper() or "TRAILING" in str(motivo).upper():
+        alvo_idx = 1  # reversao
+    else:
+        alvo_idx = 2  # entrada_ruim
 
-    pred_label = 1.0 if prob >= 0.5 else 0.0
-    ia_nucleo["amostras"] = int(ia_nucleo.get("amostras", 0)) + 1
-    if pred_label == y:
-        ia_nucleo["acertos"] = int(ia_nucleo.get("acertos", 0)) + 1
-    ia_nucleo["brier_soma"] = float(ia_nucleo.get("brier_soma", 0.0)) + ((prob - y) ** 2)
+    y_onehot = np.zeros((IA_NUM_OUT,), dtype=np.float32)
+    y_onehot[alvo_idx] = 1.0
+
+    dz2 = np.clip(probs - y_onehot, -1.0, 1.0).astype(np.float32)
+    p = ia_mlp["pesos"]
+    dw2 = (np.outer(h1, dz2) + IA_MLP_L2 * p["w2"]).astype(np.float32)
+    db2 = dz2
+
+    dh1 = p["w2"] @ dz2
+    dz1 = (dh1 * (1.0 - (h1 ** 2))).astype(np.float32)
+    dw1 = (np.outer(x, dz1) + IA_MLP_L2 * p["w1"]).astype(np.float32)
+    db1 = dz1
+
+    p["w2"] = np.clip(p["w2"] - IA_MLP_LR * dw2, -2.5, 2.5).astype(np.float32)
+    p["b2"] = np.clip(p["b2"] - IA_MLP_LR * db2, -2.5, 2.5).astype(np.float32)
+    p["w1"] = np.clip(p["w1"] - IA_MLP_LR * dw1, -2.5, 2.5).astype(np.float32)
+    p["b1"] = np.clip(p["b1"] - IA_MLP_LR * db1, -2.5, 2.5).astype(np.float32)
+
+    y_bin = 1.0 if pnl_f > 0.0 else 0.0
+    p_bin = float(np.clip(probs[0] * (1.0 - 0.65 * probs[2]) - 0.25 * probs[1] + 0.5, 0.05, 0.95))
+    ia_mlp["amostras"] = int(ia_mlp.get("amostras", 0)) + 1
+    if (1.0 if p_bin >= 0.5 else 0.0) == y_bin:
+        ia_mlp["acertos"] = int(ia_mlp.get("acertos", 0)) + 1
+    ia_mlp["brier_soma"] = float(ia_mlp.get("brier_soma", 0.0)) + ((p_bin - y_bin) ** 2)
     ia_modo_atual()
-    salvar_ia_nucleo()
+    salvar_ia_mlp()
 
 
 def registrar_janela_recompra_24h(symbol, ts_venda=None):
@@ -605,6 +699,13 @@ def resumo_juros_compostos():
         "lucro_dia_pct": lucro_dia_pct,
         "previsao_1_ano_usd": banca_projetada_1_ano - banca_atual,
     }
+
+
+def _garantir_pasta():
+    try:
+        os.makedirs(PASTA_REGISTROS, exist_ok=True)
+    except Exception:
+        pass
 
 
 def _garantir_colunas_trades_ia(conn):
@@ -755,8 +856,9 @@ def salvar_estado(forcar=False):
             "valor_trade_fixo_usd": VALOR_TRADE_FIXO_USD,
             "modo_tiers": "DESATIVADO_IGUAIS",
             "modo_recuperacao": "DESATIVADO",
+            "ia_modelo": ia_mlp["versao"],
             "ia_modo_efetivo": ia_modo_atual(),
-            "ia_arquivo": ARQUIVO_IA_NUCLEO,
+            "ia_arquivo": ARQUIVO_IA_MLP,
             "sl_modo": "FAIXA_08_30_PERFIS",
             "sl_atr_mult": SL_ATR_MULT,
             "sl_min_pct": SL_MIN_PCT,
@@ -2164,7 +2266,7 @@ async def _executar_saida_parcial_queda(symbol, pos, bid, origem_preco, idx_gati
             stats["loss"] += 1
         motivo_parcial = f"PARCIAL_SL_{idx_gatilho + 1}_-{gatilho_pct*100:.1f}%"
         reanalisar_e_registrar_trade(symbol, {**pos, "valor_usd": valor_venda}, bid, pnl_parte, motivo_parcial)
-        ia_aprender_no_fechamento(symbol, pos, pnl_parte)
+        ia_aprender_no_fechamento(symbol, pos, pnl_parte, motivo=motivo_parcial)
         stats["ultima_venda"] = (
             f"{symbol} ({motivo_parcial} {frac_venda*100:.0f}%) "
             f"${pnl_parte:+.2f} @ {formatar_preco(bid)} [{origem_preco}]"
@@ -2262,7 +2364,7 @@ async def executar_fechamento_posicao(symbol, pos, bid, origem_preco, pnl_usd, m
             stats["banca"] = max(0.0, float(stats.get("banca", BANCA_INICIAL) or 0.0) + pnl_usd)
             stats["lucro_liq"] = float(stats.get("lucro_liq", 0.0) or 0.0) + pnl_usd
             param = reanalisar_e_registrar_trade(symbol, pos, bid, pnl_usd, motivo)
-            ia_aprender_no_fechamento(symbol, pos, pnl_usd)
+            ia_aprender_no_fechamento(symbol, pos, pnl_usd, motivo=motivo)
             registrar_cooldown_venda(symbol, param.get("lockdown_seg", 900.0), param.get("tipo_cd", "LOCK"))
             registrar_janela_recompra_24h(symbol, agora_ts)
             stats["ultima_venda"] = (
@@ -2381,7 +2483,7 @@ async def watchdog_supervisor(exchange, tasks_ref):
 async def market_supervisor(exchange, iniciar_tickers=True):
     global _inicio_sem_posicao
     erros_consecutivos = 0
-    carregar_ia_nucleo()
+    carregar_ia_mlp()
     obter_db()
     limpar_dados_antigos_3d(forcar_hora=True)
     if iniciar_tickers:
@@ -2524,8 +2626,8 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                     bloqueio_ciclo = f"FILTRO_3H ({symbol} {vol_3h_pct*100:.2f}%)"
                     continue
 
-                ia_prob, ia_modo, ia_fator_mao, ia_feats = ia_avaliar_entrada(
-                    symbol, md, ind, vol_3h_pct=vol_3h_pct, bypass_ok=bypass_ok
+                ia_prob, probs_3, ia_modo, ia_fator_mao, ia_feats = ia_avaliar_entrada(
+                    symbol, md, ind, preco_atual=bid, vwap_atual=vwap_atual, vol_3h_pct=vol_3h_pct
                 )
                 valor_usd = VALOR_TRADE_FIXO_USD * (ia_fator_mao if ia_modo == "FORCA" else 1.0)
                 srsi_diag = str(ind.get("stoch_rsi_diag", "NEUTRO"))
@@ -2534,7 +2636,8 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                     bk_txt = f" | BK[{alertas_book}]" if alertas_book else ""
                     bp_tag = "BP:OK" if bypass_ok else "BP:NO"
                     moeda_propicia_encontrada = (
-                        f"{symbol} [{perfil_entrada} {bp_tag} SL=-{sl_pct*100:.2f}% IA={ia_prob*100:.0f}%/{ia_modo}] "
+                        f"{symbol} [{perfil_entrada} {bp_tag} SL=-{sl_pct*100:.2f}% "
+                        f"MLP={ia_prob*100:.0f}% (C{probs_3[0]*100:.0f}/R{probs_3[1]*100:.0f}/X{probs_3[2]*100:.0f})/{ia_modo}] "
                         f"${valor_usd:.2f} | {motivo_timing} | {srsi_diag} | RSI {float(ind.get('rsi', 50.0)):.0f} "
                         f"| V3h {vol_3h_pct*100:.2f}%{bk_txt}"
                     )
@@ -2558,6 +2661,7 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                         vol_3h_pct,
                         valor_usd,
                         ia_modo,
+                        probs_3.tolist(),
                         ia_feats,
                     )
                 )
@@ -2579,6 +2683,7 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                 vol_3h_pct,
                 valor_usd,
                 ia_modo,
+                probs_3_lista,
                 ia_feats,
             ) in candidatos_prontos:
                 vagas_livres = MAX_POSICOES_SIMULTANEAS - len(positions)
@@ -2604,6 +2709,7 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                         "premium": (perfil_entrada == "PREMIO"),
                         "ia_modo_entrada": ia_modo,
                         "ia_prob_entrada": ia_prob,
+                        "ia_probs_3_entrada": probs_3_lista,
                         "ia_features": ia_feats,
                         "ultimo_bid_eval": bid,
                         "timing_motivo": motivo_timing,
@@ -2642,7 +2748,7 @@ async def market_supervisor(exchange, iniciar_tickers=True):
                     tag_modo = f"{modo_entrada} {restante_recompra_h:.1f}h" if modo_recompra_24h else modo_entrada
                     stats["ultima_compra"] = (
                         f"#{stats['compras_total']} {symbol} [{modo_entrada} | {perfil_entrada} SL=-{sl_pct*100:.2f}% "
-                        f"IA={ia_prob*100:.0f}%/{ia_modo}] ${valor_usd:.2f} @ {formatar_preco(bid)} "
+                        f"MLP={ia_prob*100:.0f}%/{ia_modo}] ${valor_usd:.2f} @ {formatar_preco(bid)} "
                         f"({motivo_timing} | V3h {vol_3h_pct*100:.2f}%)"
                     )
                     stats["ultima_tier"] = f"{tag_modo} | {perfil_entrada} SL=-{sl_pct*100:.2f}% (${valor_usd:.2f})"
@@ -2703,7 +2809,7 @@ def montar_relatorio_telegram():
     trail_txt = resumo_trailing_posicoes()
     ia_n, ia_acc, ia_brier, _, ia_pronta = ia_metricas()
     ia_modo = ia_modo_atual()
-    ia_pronta_txt = "SIM" if ia_pronta else "NAO"
+    p3 = stats.get("ia_probs_3_ultima") or {}
     if stats.get("operacoes_finalizadas_7d"):
         pausa_txt = "FINALIZADO_7D"
     elif stats.get("pausa_compras_24h"):
@@ -2722,8 +2828,9 @@ def montar_relatorio_telegram():
     return (
         f"📊 <b>STATUS DO ROBÔ</b> [SIM WS 12x${VALOR_TRADE_FIXO_USD:.0f} | "
         f"{MULTIPLICADOR_INVESTIMENTO:.0f}x | TAXA {TAXA_BINANCE_TOTAL*100:.3f}%]\n"
-        f"🧠 <b>IA Estatística/Online (não-LLM):</b> modo <b>{ia_modo}</b> | {ia_nucleo['versao']} | "
-        f"amostras={ia_n} | acc={ia_acc:.1f}% | brier={ia_brier:.3f} | pronta={ia_pronta_txt}\n"
+        f"🧠 <b>MLP ({ia_mlp['versao']} h={IA_MLP_HIDDEN}):</b> modo <b>{ia_modo}</b> | "
+        f"n={ia_n} | acc={ia_acc:.1f}% | brier={ia_brier:.3f} | pronta={'SIM' if ia_pronta else 'NAO'} | "
+        f"C/R/X={float(p3.get('continuacao', 0.33))*100:.0f}%/{float(p3.get('reversao', 0.33))*100:.0f}%/{float(p3.get('entrada_ruim', 0.34))*100:.0f}%\n"
         f"💓 <b>Pulso:</b> {pulso_txt} | ⚡ {float(stats.get('latencia', 0.0)):.0f}ms | DB err: {stats.get('erros_db', 0)}\n"
         f"🐕 <b>Watchdog:</b> {stats.get('alerta_watchdog', 'ATIVO')} (há {wd_idade} | rec: {stats.get('reconexoes_watchdog', 0)}) | "
         f"🛑 <b>PR {PERDA_GLOBAL_MAX_PCT*100:.0f}%:</b> {pausa_txt}\n"
@@ -2769,9 +2876,12 @@ async def cmd_ia(update: Update, context: ContextTypes.DEFAULT_TYPE):
     args = [str(a).strip().upper() for a in (context.args or [])]
     if not args:
         ia_n, ia_acc, ia_brier, _, ia_pronta = ia_metricas()
+        p3 = stats.get("ia_probs_3_ultima") or {}
         await update.message.reply_text(
-            f"🧠 <b>IA:</b> modo={ia_modo_atual()} (forçado={stats.get('ia_modo_forcado', 'AUTO')}) | "
-            f"amostras={ia_n} | acc={ia_acc:.1f}% | brier={ia_brier:.3f} | pronta={'SIM' if ia_pronta else 'NAO'}\n"
+            f"🧠 <b>MLP ({ia_mlp['versao']}):</b> modo={ia_modo_atual()} (forçado={stats.get('ia_modo_forcado', 'AUTO')}) | "
+            f"n={ia_n} | acc={ia_acc:.1f}% | brier={ia_brier:.3f} | pronta={'SIM' if ia_pronta else 'NAO'}\n"
+            f"3 classes (C/R/X): {float(p3.get('continuacao', 0.33))*100:.0f}% / "
+            f"{float(p3.get('reversao', 0.33))*100:.0f}% / {float(p3.get('entrada_ruim', 0.34))*100:.0f}%\n"
             f"Use <code>/ia sombra</code>, <code>/ia leitura</code>, <code>/ia forca</code> ou <code>/ia auto</code>.",
             parse_mode="HTML",
         )
@@ -2781,7 +2891,7 @@ async def cmd_ia(update: Update, context: ContextTypes.DEFAULT_TYPE):
         stats["ia_modo_forcado"] = alvo
         modo = ia_modo_atual()
         salvar_estado(forcar=True)
-        await update.message.reply_text(f"🧠 Modo da IA atualizado para <b>{modo}</b> (config={alvo}).", parse_mode="HTML")
+        await update.message.reply_text(f"🧠 Modo da MLP atualizado para <b>{modo}</b> (config={alvo}).", parse_mode="HTML")
     else:
         await update.message.reply_text("Use <code>/ia sombra</code>, <code>/ia leitura</code>, <code>/ia forca</code> ou <code>/ia auto</code>.", parse_mode="HTML")
 
@@ -2864,7 +2974,7 @@ async def main():
     global _telegram_app
     if not TOKEN_TELEGRAM:
         raise RuntimeError("Defina TELEGRAM_TOKEN no ambiente antes de iniciar o bot.")
-    carregar_ia_nucleo()
+    carregar_ia_mlp()
     salvar_estado(forcar=True)
     obter_db()
     limpar_dados_antigos_3d(forcar_hora=True)
@@ -2903,7 +3013,7 @@ async def main():
         for t in tasks_ref.values():
             if t and not t.done():
                 t.cancel()
-        salvar_ia_nucleo()
+        salvar_ia_mlp()
         salvar_estado(forcar=True)
         try:
             await exchange.close()
@@ -2929,7 +3039,7 @@ async def exibir_painel():
             f"(há {formatar_idade_seg(stats.get('ts_ultimo_ciclo'), now_ts)}) | "
             f"🐕 {stats.get('alerta_watchdog', 'ATIVO')} (há {wd_idade} | r:{stats.get('reconexoes_watchdog', 0)}) | "
             f"👁️ W: {len(active_workers)}/{MAX_WATCHERS} | 📂 C: {len(positions)}/{MAX_POSICOES_SIMULTANEAS} | "
-            f"🧠 RAM: {ram_txt} | IA:{ia_modo_atual()}({ia_n}n/{ia_acc:.0f}%/B{ia_brier:.2f})\n"
+            f"🧠 RAM: {ram_txt} | MLP:{ia_modo_atual()}({ia_n}n/{ia_acc:.0f}%/B{ia_brier:.2f})\n"
             f"📈 TRAIL: {resumo_trailing_posicoes()} | 🚧 BLOQ: {stats.get('ultimo_bloqueio_compra', 'Nenhum')}\n"
             f"💰 BANCA: {float(stats.get('banca', 0.0)):.2f} ({float(stats.get('lucro_liq', 0.0)):+.2f}) | "
             f"LIVRE: {saldo_disponivel_composto():.2f}\n"
